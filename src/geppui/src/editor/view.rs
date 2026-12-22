@@ -55,11 +55,8 @@ use super::words;
 use crate::scroll::{bars_needed, thumb_geometry};
 use crate::scrollbar;
 
-#[path = "find_widget.rs"]
 mod find_widget;
-#[path = "view_ids.rs"]
 mod ids;
-#[path = "keys.rs"]
 mod keys;
 use crate::{Accessible, AutomationId, Metrics, appearance, metrics};
 use find_widget::FindState;

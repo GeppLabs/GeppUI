@@ -23,6 +23,7 @@ The crates depend one way:
 - Element ids derive from the id the caller passes. Focus handles come from the window's registry (`focus::Registry`). Keys are actions in `geppui::keymap`, never a key if-chain inside a component.
 - Test hooks compile only with the `test-support` or `automation` feature.
 - No `unsafe` and no FFI. Every public item is documented.
+- All of a library's code lies in its own folder: no build script, no macro crate, no `path` attribute and no `include!`; `include_str!` and `include_bytes!` take one literal path inside the folder. Outside comments and literals the code is ASCII.
 - Typed errors, no `String` errors across a crate boundary. No `unwrap`, `panic!`, `todo!` or `unimplemented!` outside tests; an `expect` states the invariant it relies on.
 - Small modules with one responsibility: 500 lines of code is the target and 800 the limit; the files already above it may only shrink. A function has at most 100 lines. Tests live beside their module in their own file and address elements by id.
 - No I/O, no blocking wait and no unbounded work on the UI thread. Long lists are virtual.
@@ -58,7 +59,7 @@ Record passed, failed, blocked and unexecuted checks separately. CI (`.github/wo
 
 ## GeppIO
 
-GeppIO builds these libraries from a sibling folder, `../GeppUI`. It records the GeppUI commit it uses in a tracked file and runs the libraries' rules on that commit with its own repository checks: the crate directions, no product names, no fixed user-facing text, no `unsafe`, the size allowances. A change here reaches GeppIO only when GeppIO records the new commit.
+GeppIO builds these libraries from a sibling folder, `../GeppUI`. It records the GeppUI commit it uses in a tracked file and runs the libraries' rules on that commit with its own repository checks: the crate directions, no product names, no fixed user-facing text, no `unsafe`, all of a library's code in its own folder, the size allowances. A change here reaches GeppIO only when GeppIO records the new commit.
 
 ## Delivery and Git
 

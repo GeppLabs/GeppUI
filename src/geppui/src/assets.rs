@@ -5,68 +5,69 @@ use std::borrow::Cow;
 use gpui::{AssetSource, Result, SharedString};
 
 macro_rules! icons {
-    ($($name:literal),* $(,)?) => {
+    ($($name:literal => $bytes:expr),* $(,)?) => {
         /// Every embedded icon name.
         pub const ICON_NAMES: &[&str] = &[$($name),*];
         fn icon_bytes(name: &str) -> Option<&'static [u8]> {
             match name {
-                $($name => Some(include_bytes!(concat!("../assets/icons/", $name, ".svg"))),)*
+                $($name => Some($bytes),)*
                 _ => None,
             }
         }
     };
 }
 
+// Each path is written out, so that what the library embeds can be read from its text.
 icons!(
-    "adjustments-horizontal",
-    "archive-box",
-    "arrow-down-tray",
-    "arrow-path",
-    "arrows-pointing-in",
-    "arrows-pointing-out",
-    "bell",
-    "calendar-days",
-    "chart-bar",
-    "chat-bubble-left-right",
-    "check",
-    "chevron-down",
-    "chevron-right",
-    "clipboard-document-list",
-    "clipboard-document",
-    "clock",
-    "code-bracket",
-    "cog-6-tooth",
-    "command-line",
-    "cube",
-    "document-arrow-down",
-    "document-chart-bar",
-    "document-duplicate",
-    "document-magnifying-glass",
-    "document-plus",
-    "document-text",
-    "document",
-    "ellipsis-horizontal",
-    "folder-open",
-    "folder-plus",
-    "folder",
-    "funnel",
-    "home",
-    "information-circle",
-    "link",
-    "magnifying-glass",
-    "minus",
-    "moon",
-    "pencil-square",
-    "photo",
-    "plus",
-    "queue-list",
-    "rectangle-stack",
-    "squares-2x2",
-    "star",
-    "stop",
-    "sun",
-    "swatch",
-    "x-mark",
+    "adjustments-horizontal" => include_bytes!("../assets/icons/adjustments-horizontal.svg"),
+    "archive-box" => include_bytes!("../assets/icons/archive-box.svg"),
+    "arrow-down-tray" => include_bytes!("../assets/icons/arrow-down-tray.svg"),
+    "arrow-path" => include_bytes!("../assets/icons/arrow-path.svg"),
+    "arrows-pointing-in" => include_bytes!("../assets/icons/arrows-pointing-in.svg"),
+    "arrows-pointing-out" => include_bytes!("../assets/icons/arrows-pointing-out.svg"),
+    "bell" => include_bytes!("../assets/icons/bell.svg"),
+    "calendar-days" => include_bytes!("../assets/icons/calendar-days.svg"),
+    "chart-bar" => include_bytes!("../assets/icons/chart-bar.svg"),
+    "chat-bubble-left-right" => include_bytes!("../assets/icons/chat-bubble-left-right.svg"),
+    "check" => include_bytes!("../assets/icons/check.svg"),
+    "chevron-down" => include_bytes!("../assets/icons/chevron-down.svg"),
+    "chevron-right" => include_bytes!("../assets/icons/chevron-right.svg"),
+    "clipboard-document-list" => include_bytes!("../assets/icons/clipboard-document-list.svg"),
+    "clipboard-document" => include_bytes!("../assets/icons/clipboard-document.svg"),
+    "clock" => include_bytes!("../assets/icons/clock.svg"),
+    "code-bracket" => include_bytes!("../assets/icons/code-bracket.svg"),
+    "cog-6-tooth" => include_bytes!("../assets/icons/cog-6-tooth.svg"),
+    "command-line" => include_bytes!("../assets/icons/command-line.svg"),
+    "cube" => include_bytes!("../assets/icons/cube.svg"),
+    "document-arrow-down" => include_bytes!("../assets/icons/document-arrow-down.svg"),
+    "document-chart-bar" => include_bytes!("../assets/icons/document-chart-bar.svg"),
+    "document-duplicate" => include_bytes!("../assets/icons/document-duplicate.svg"),
+    "document-magnifying-glass" => include_bytes!("../assets/icons/document-magnifying-glass.svg"),
+    "document-plus" => include_bytes!("../assets/icons/document-plus.svg"),
+    "document-text" => include_bytes!("../assets/icons/document-text.svg"),
+    "document" => include_bytes!("../assets/icons/document.svg"),
+    "ellipsis-horizontal" => include_bytes!("../assets/icons/ellipsis-horizontal.svg"),
+    "folder-open" => include_bytes!("../assets/icons/folder-open.svg"),
+    "folder-plus" => include_bytes!("../assets/icons/folder-plus.svg"),
+    "folder" => include_bytes!("../assets/icons/folder.svg"),
+    "funnel" => include_bytes!("../assets/icons/funnel.svg"),
+    "home" => include_bytes!("../assets/icons/home.svg"),
+    "information-circle" => include_bytes!("../assets/icons/information-circle.svg"),
+    "link" => include_bytes!("../assets/icons/link.svg"),
+    "magnifying-glass" => include_bytes!("../assets/icons/magnifying-glass.svg"),
+    "minus" => include_bytes!("../assets/icons/minus.svg"),
+    "moon" => include_bytes!("../assets/icons/moon.svg"),
+    "pencil-square" => include_bytes!("../assets/icons/pencil-square.svg"),
+    "photo" => include_bytes!("../assets/icons/photo.svg"),
+    "plus" => include_bytes!("../assets/icons/plus.svg"),
+    "queue-list" => include_bytes!("../assets/icons/queue-list.svg"),
+    "rectangle-stack" => include_bytes!("../assets/icons/rectangle-stack.svg"),
+    "squares-2x2" => include_bytes!("../assets/icons/squares-2x2.svg"),
+    "star" => include_bytes!("../assets/icons/star.svg"),
+    "stop" => include_bytes!("../assets/icons/stop.svg"),
+    "sun" => include_bytes!("../assets/icons/sun.svg"),
+    "swatch" => include_bytes!("../assets/icons/swatch.svg"),
+    "x-mark" => include_bytes!("../assets/icons/x-mark.svg"),
 );
 
 /// Serves `icons/<name>.svg`. Hosts can chain it after their own assets.
@@ -130,5 +131,16 @@ mod tests {
         }
         assert!(GeppuiAssets::get("icons/missing.svg").is_none());
         assert!(GeppuiAssets::get("other/bell.svg").is_none());
+    }
+
+    /// `icons!` holds each name beside its file; nothing else ties the two.
+    #[test]
+    fn every_icon_embeds_the_file_of_its_name() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/icons");
+        for name in ICON_NAMES {
+            let file = std::fs::read(dir.join(format!("{name}.svg"))).unwrap();
+            let embedded = GeppuiAssets::get(&format!("icons/{name}.svg")).unwrap();
+            assert!(embedded == file, "{name} embeds another file");
+        }
     }
 }
