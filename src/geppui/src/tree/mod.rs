@@ -7,8 +7,9 @@
 //! that were already unfolded) and folding removes only them, so a tree of a hundred thousand
 //! rows asks the host only about the node that changes; finding a node by key and moving the
 //! rows after it are done in memory, in proportion to the shown rows. The list's cursor and
-//! top row follow their nodes through the change at once; a cursor whose node goes with a fold
-//! or a change of a node's children moves to that node, which scrolls into view.
+//! top row follow their nodes through the change at once; a cursor whose node goes moves to the
+//! nearest node above it that is still shown (with none left, to the row that now has its
+//! index), which scrolls into view unless [`TreeState::reload`] read the tree again.
 //!
 //! A host that keeps the unfolded nodes in its own state hears every fold and unfold the tree
 //! makes ([`Tree::on_toggled`]) and tells the tree of its own by key
@@ -35,6 +36,8 @@
 //! ([`TreeState::sharing_rows`]); an inert tree ([`Tree::inert`]) takes no focus, keys or
 //! presses but scrolls, a locked one ([`Tree::locked`]) takes no input at all, and both stay
 //! readable by assistive technology.
+mod entry;
+mod lost;
 mod state;
 #[cfg(test)]
 mod tests;
@@ -44,6 +47,8 @@ mod tests_each;
 mod tests_hold;
 #[cfg(test)]
 mod tests_host;
+#[cfg(test)]
+mod tests_lost;
 #[cfg(test)]
 mod tests_model;
 #[cfg(test)]

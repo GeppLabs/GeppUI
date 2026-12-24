@@ -162,14 +162,33 @@ impl ListState {
     /// and the selected rows stay as they are.
     ///
     /// The cursor then follows its row by key, and a scroll asked for before still happens.
-    /// When a node goes with the cursor on it, a tree moves the cursor to the node's parent and
-    /// scrolls it into view ([`crate::TreeState::replace_children`]). To keep the view, call
-    /// this before that change, with a row that stays.
+    /// When a node goes with the cursor on it, a tree moves the cursor to the nearest node above
+    /// it that is still shown, and scrolls that one into view
+    /// ([`crate::TreeState::replace_children`]). To keep the view, call this before that change,
+    /// with a row that stays.
     pub fn set_cursor(&self, index: usize, key: RowKey) {
         let mut s = self.0.borrow_mut();
         s.place_cursor(index, key);
         if s.selection_mode == SelectionMode::Single {
             s.select_only(key);
+        }
+    }
+
+    /// The cursor's row went from the rows of a tree, which gives its place to row `index` (key
+    /// `key`). What was the old row's goes with it, the selection when there is one and a scroll
+    /// not made yet, as for the rows of a list ([`Inner::follow_rows`]), which know no better
+    /// place than the one it had.
+    pub(crate) fn hand_cursor_to(&self, index: usize, key: RowKey) {
+        let mut s = self.0.borrow_mut();
+        let Some((gone, _)) = s.cursor else {
+            return;
+        };
+        s.place_cursor(index, key);
+        if !s.selected.is_empty() {
+            s.select_only(key);
+        }
+        if s.pending.is_some_and(|scroll| scroll.key == Some(gone)) {
+            s.show(index, key);
         }
     }
 

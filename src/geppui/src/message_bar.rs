@@ -11,26 +11,15 @@
 //! ([`MessageBar::message_id`]), and [`MessageBar::announce`] says how it reaches a person who
 //! does not see it.
 use gpui::{
-    AnyElement, App, Element, IntoElement, ParentElement, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement, Styled, Window, accesskit::Live, div, prelude::FluentBuilder,
+    AnyElement, App, Element, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window,
+    div, prelude::FluentBuilder,
 };
 
-use crate::{Accessible, AutomationId, metrics};
+pub use crate::automation::Announce;
+use crate::{AutomationId, metrics};
 
 #[cfg(test)]
 mod tests;
-
-/// How assistive technology says a message ([`MessageBar::announce`]).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Announce {
-    /// When it comes or changes, after what is being said: a status.
-    #[default]
-    Status,
-    /// When it comes or changes, at once, for one that cannot wait: an alert.
-    Alert,
-    /// Not by itself, only when the person reads it: another element says it.
-    Quiet,
-}
 
 /// A message bar; build it with [`message_bar`].
 #[derive(IntoElement)]
@@ -74,19 +63,7 @@ impl MessageBar {
 
 /// The message's element: its words, and how assistive technology says them.
 fn said(id: SharedString, message: SharedString, announce: Announce) -> impl Element {
-    let (role, live) = match announce {
-        Announce::Status => (Role::Status, Live::Polite),
-        Announce::Alert => (Role::Alert, Live::Assertive),
-        Announce::Quiet => (Role::Label, Live::Off),
-    };
-    div()
-        .automation_id(id)
-        .accessible(role, message.clone())
-        // A label is read by its value.
-        .when(role == Role::Label, |el| el.aria_value(message.clone()))
-        .min_w_0()
-        .child(message)
-        .accessible_live(live)
+    announce.show(div().automation_id(id).min_w_0(), message)
 }
 
 impl RenderOnce for MessageBar {

@@ -86,9 +86,34 @@ impl Play {
         ("take away", changed, place)
     }
 
+    /// A node below `parent`: one above the cursor when there is any, else any shown one.
+    fn one_below(&mut self, parent: Option<RowKey>, cursor: usize) -> Option<RowKey> {
+        let shown = rows(&self.state);
+        let above = above_of(&shown, cursor);
+        let between = parent.map_or(Some(above.len()), |node| {
+            above.iter().position(|key| *key == node)
+        });
+        if let Some(count) = between.filter(|count| *count > 0) {
+            return Some(above[self.dice.throw(count)]);
+        }
+        let from = parent.map_or(Some(0), |node| {
+            shown.iter().position(|row| row.0 == node).map(|at| at + 1)
+        })?;
+        let count = below_of(&shown, parent);
+        let below = shown.get(from + self.dice.throw(count));
+        below.filter(|_| count > 0).map(|row| row.0)
+    }
+
     /// The host lists `parent` again: the same children, or none, or some went, one came and the
-    /// last is now the first.
+    /// last is now the first. One time in two some children of a node below it went too, which
+    /// the tree is not told apart.
     fn list_again(&mut self, parent: Option<RowKey>, key: RowKey, cursor: usize) -> Step {
+        if self.dice.throw(2) == 0
+            && let Some(node) = self.one_below(parent, cursor)
+        {
+            let (lists, dice) = (&self.lists, &mut self.dice);
+            lists.edit(Some(node), |listed| listed.retain(|_| dice.throw(3) > 0));
+        }
         let mut listed = self.lists.of(parent);
         match self.dice.throw(6) {
             0 => {}
@@ -103,6 +128,20 @@ impl Play {
         self.lists.edit(parent, |all| *all = listed);
         let changed = self.state.replace_children(parent, &self.lists);
         ("list again", changed, cursor)
+    }
+
+    /// The row the cursor is on before a step: any one, or one time in two one of the deepest,
+    /// which most changes above it take away.
+    fn row_held(&mut self, shown: &[Row]) -> usize {
+        let any = self.dice.throw(shown.len());
+        let most = shown.iter().map(|row| row.1).max();
+        let deepest: Vec<usize> = (0..shown.len())
+            .filter(|index| Some(shown[*index].1) == most)
+            .collect();
+        if self.dice.throw(2) == 0 && !deepest.is_empty() {
+            return deepest[self.dice.throw(deepest.len())];
+        }
+        any
     }
 
     fn fold(&mut self, node: RowKey) -> Step {
@@ -120,15 +159,17 @@ impl Play {
     /// One change, and the whole tree compared with the model after it.
     fn step(&mut self, number: u64) {
         let before = rows(&self.state);
-        let cursor = self.dice.throw(before.len());
+        let cursor = self.row_held(&before);
         let held = before.get(cursor).map(|row| row.0);
         if let Some(key) = held {
             self.state.list().select(cursor, key);
         }
         let was = self.state.list().cursor();
-        // The top level, or any shown node: a root, a child or a leaf, unfolded or not.
+        // The top level, the root above the cursor, or any shown node: a root, a child or a leaf,
+        // unfolded or not.
         let parent = match self.dice.throw(6) {
             0 => None,
+            1 => above_of(&before, cursor).pop(),
             _ => before.get(self.dice.throw(before.len())).map(|row| row.0),
         };
         let listed = self.lists.of(parent).len();
@@ -137,7 +178,7 @@ impl Play {
         let (what, changed, place) = match (self.dice.throw(8), parent) {
             (0..=2, _) => self.add(parent, key),
             (3 | 4, _) if listed > 0 => self.take_away(parent),
-            (5, _) => self.list_again(parent, key, cursor),
+            (5 | 6, _) => self.list_again(parent, key, cursor),
             (_, Some(node)) => self.fold(node),
             _ => return,
         };
@@ -160,13 +201,14 @@ impl Play {
             let unfolded = self.unfolded.contains(node);
             assert_eq!(self.state.is_expanded(*node), unfolded, "step {number}");
         }
-        // The cursor stays on its row, or goes to the parent, or at the top level to the row now
-        // at the place of the one that went; a tree without rows leaves it as it is.
+        // The cursor stays on its row, or goes to the nearest node above it that is still shown,
+        // or with none to the row now at the place of the one that went; a tree without rows
+        // leaves it as it is.
         let at = |node: RowKey| after.iter().position(|row| row.0 == node);
         let lost = held.is_some_and(|key| at(key).is_none()) && !after.is_empty();
-        let moved = lost.then(|| {
-            let last = after.len() - 1;
-            let index = parent.map_or(Some(place.min(last)), at).unwrap_or(last);
+        let above = lost.then(|| above_of(&before, cursor).into_iter().find_map(at));
+        let moved = above.map(|above| {
+            let index = above.unwrap_or(place.min(after.len() - 1));
             (after[index].0, index)
         });
         assert_eq!(self.state.take_moved(), moved, "{what}, step {number}");
@@ -201,16 +243,33 @@ impl Play {
                 "unfolded ones under one that unfolds",
                 what == "fold" && came > listed,
             ),
-            ("the cursor goes to a parent", lost && parent.is_some()),
             (
-                "the cursor stays at the top level",
-                lost && parent.is_none(),
+                "the cursor goes to the node that changed",
+                moved.is_some_and(|(node, _)| Some(node) == parent),
             ),
+            (
+                "the cursor goes to a node nearer than that",
+                moved.is_some_and(|(node, _)| Some(node) != parent) && above != Some(None),
+            ),
+            ("the cursor stays at the top level", above == Some(None)),
         ];
         for (case, met) in cases {
             *self.met.entry(case).or_default() += usize::from(met);
         }
     }
+}
+
+/// The nodes above row `index` of `rows`, the nearest first; none in a tree without rows.
+fn above_of(rows: &[Row], index: usize) -> Vec<RowKey> {
+    let mut depth = rows.get(index).map_or(0, |row| row.1);
+    let mut above = Vec::new();
+    for (node, level, ..) in rows[..index].iter().rev() {
+        if *level < depth {
+            depth = *level;
+            above.push(*node);
+        }
+    }
+    above
 }
 
 /// The rows below `parent` among `rows`: every one at the top level.
@@ -226,12 +285,11 @@ fn below_of(rows: &[Row], parent: Option<RowKey>) -> usize {
 #[test]
 fn a_tree_changed_in_any_order_shows_the_rows_of_its_host_s_lists() {
     let mut play = Play::new();
-    for number in 0..6000 {
+    for number in 0..8000 {
         play.step(number);
     }
     // The steps met every case, each more than a few times.
-    assert_eq!(play.met.len(), 12);
-    for (case, times) in &play.met {
-        assert!(*times >= 10, "{case}: {times} times");
-    }
+    let met = &play.met;
+    assert_eq!(met.len(), 13);
+    assert!(met.values().all(|times| *times >= 10), "{met:#?}");
 }

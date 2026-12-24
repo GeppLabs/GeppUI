@@ -2,6 +2,17 @@
 
 One entry per delivered version. The workspace version in `Cargo.toml` equals the first heading below.
 
+## 0.1.3
+
+- When a tree's rows are read again and the cursor's node is gone, the cursor moves to the nearest node above it that is still shown. Before, `TreeState::replace_children` moved it to the node whose children were read, even with a nearer one still there, and, when the whole tree was read, to the row that now had its index, which could be far away in another part of the tree. When no node above it is still shown, it goes to that row, as before.
+- `TreeState::reload` does the same, still without a scroll of its own and without telling the program. The new row is selected only if one was, and a scroll that was asked for to the row that went goes to the new one.
+- A tree read again with a few more rows than it had no longer takes memory for twice as many.
+- `Announce` is now for any message that a program draws, not only for a `message_bar`. `Announce::show` puts the words in an element, and `Announce::say` takes an element that shows them in a way of its own: both give it the role, the name and the live setting of a message that is said as a status, said as an alert or only read.
+- A new part of a window, `Announcer`: the program says a message when the thing happens, and one place of the window, which shows nothing and takes no room, has assistive technology say it once each time it happens: also when no panel shows the message, when two do, and when its words are those of the message before. Each frame brings one new message at most. An alert goes before what is no alert; of the alerts that wait together only the first cuts what is being said; and words that wait already are said once.
+- Assistive technology now says a `toast` when it comes or its message changes, after what is being said. Before, it was a status that nothing announced. With `Toast::announce` a program whose `Announcer` says those messages has the toast only read.
+- On macOS a status and an alert are not said yet: the system says the value of an element there, and these have a name alone.
+- `automation::elements` (feature `automation`) gives each of two elements on screen with one id its own description. Before, both had the one of the element that was built last.
+
 ## 0.1.2
 
 - When the rows of a list or a tree change and the row at the top of the view goes, the next row in view that is still there stays where it was on screen. Before, the rows moved up by the height of what went above it.

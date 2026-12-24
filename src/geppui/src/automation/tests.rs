@@ -9,7 +9,9 @@ use gpui::{
     px,
 };
 
-use super::{Accessible, AutomationId, announced::Announced, id_part, role_name, well_formed};
+use super::{
+    Accessible, Announce, AutomationId, announced::Announced, id_part, role_name, well_formed,
+};
 use crate::testing::ViewTest;
 
 #[test]
@@ -160,22 +162,61 @@ fn what_an_element_says_of_itself_is_in_its_node() {
     assert_eq!(node.live(), Some(Live::Polite));
 }
 
+/// A message that a program draws by itself: its words as they are, or its own way of showing
+/// them, with the role, the words and the setting of each way of saying it.
+#[test]
+fn a_message_of_the_program_s_own_is_said_as_it_asks() {
+    let words = "These notes changed.";
+    let node = |element: &dyn Fn(&mut Node), role| {
+        let mut node = Node::new(role);
+        element(&mut node);
+        let label = node.label().map(str::to_string);
+        (label, node.value().map(str::to_string), node.live())
+    };
+    for (how, role, value, live) in [
+        (Announce::Status, Role::Status, None, Live::Polite),
+        (Announce::Alert, Role::Alert, None, Live::Assertive),
+        // A label's words are its value; `Off` keeps it quiet inside an element that is said.
+        (Announce::Quiet, Role::Label, Some(words), Live::Off),
+    ] {
+        let own = || div().automation_id("notes-own");
+        let shown = how.show(own(), words);
+        let drawn = how.say(own().child("Shown in other words."), words);
+        assert_eq!(
+            (shown.a11y_role(), drawn.a11y_role()),
+            (Some(role), Some(role))
+        );
+        let expected = (
+            Some(words.to_string()),
+            value.map(str::to_string),
+            Some(live),
+        );
+        assert_eq!(node(&|n| shown.write_a11y_info(n), role), expected);
+        assert_eq!(node(&|n| drawn.write_a11y_info(n), role), expected);
+    }
+}
+
 struct Twins;
 
 impl Render for Twins {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .size_full()
-            .child(div().automation_id("twin").h(px(10.0)))
-            .child(div().automation_id("twin").h(px(10.0)))
+        div().size_full().children(["First", "Second"].map(|name| {
+            let twin = div().automation_id("twin").h(px(10.0));
+            twin.accessible_name(name)
+        }))
     }
 }
 
 #[gpui::test]
-fn a_duplicate_id_is_listed_twice(cx: &mut TestAppContext) {
+fn a_duplicate_id_is_listed_twice_each_with_its_own_description(cx: &mut TestAppContext) {
     let mut view = ViewTest::open(cx, (100.0, 100.0), |_, _| Twins);
-    let twins = view.elements().iter().filter(|e| e.id == "twin").count();
-    assert_eq!(twins, 2);
+    let twins = view.elements().into_iter().filter(|e| e.id == "twin");
+    let twins: Vec<_> = twins.map(|e| (e.name, e.bounds.top())).collect();
+    let listed = [("First", 0.0), ("Second", 10.0)];
+    assert_eq!(
+        twins,
+        listed.map(|(name, top)| (Some(name.into()), px(top)))
+    );
 }
 
 struct Probed;

@@ -256,3 +256,15 @@ fn a_parent_recorded_unfolded_whose_rows_were_never_built_is_read_whole() {
         );
     }
 }
+
+/// A tree read again with a row more than it had keeps the room of about the rows it has.
+#[test]
+fn a_few_rows_more_do_not_take_the_room_of_twice_as_many() {
+    let (state, lists) = (TreeState::new(20.0), Lists::new(1_000, 0));
+    state.build(&lists);
+    lists.edit(None, |listed| listed.push(1_001));
+    state.reload();
+    state.build(&lists);
+    assert_eq!(state.shown(), 1_001);
+    assert!(state.room() < 1_100, "room for {}", state.room());
+}

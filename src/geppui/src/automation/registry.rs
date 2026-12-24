@@ -4,12 +4,12 @@
 //! parent's bounds and whose paint marks the record as drawn. Every prepaint of a frame
 //! comes before its first paint, so the first prepaint after a paint starts the window's
 //! next frame and forgets the previous one: [`elements`] lists what the last frame drew.
-//! [`describe`] keeps what [`super::Accessible`] set for an id while its element is built;
+//! [`describe`] keeps what [`super::Accessible`] set for an element while it is built;
 //! `.automation_id(id)` starts that description afresh, so a state an element stops setting
-//! does not linger.
+//! does not linger, and two elements with one id each have their own.
 //!
 //! All of it lives on the UI thread, which builds, lays out and paints every window.
-use std::{cell::RefCell, collections::HashMap};
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use gpui::{
     Bounds, IntoElement, Pixels, Role, SharedString, Styled, Toggled, Window, WindowId,
@@ -71,7 +71,8 @@ struct WindowRecord {
 
 #[derive(Default)]
 struct Registry {
-    described: HashMap<SharedString, Description>,
+    /// What the last element built with each id set, shared with that element's probe.
+    described: HashMap<SharedString, Rc<RefCell<Description>>>,
     windows: HashMap<WindowId, WindowRecord>,
 }
 
@@ -85,21 +86,26 @@ pub(super) fn begin(id: &SharedString) {
         if registry.described.len() >= MAX_ENTRIES {
             registry.described.clear();
         }
-        registry
-            .described
-            .insert(id.clone(), Description::default());
+        registry.described.insert(id.clone(), Rc::default());
     });
 }
 
-/// Updates the description of `id`.
+/// Updates the description of the element being built with `id`.
 pub(super) fn describe(id: SharedString, f: impl FnOnce(&mut Description)) {
-    REGISTRY.with_borrow_mut(|registry| f(registry.described.entry(id).or_default()));
+    REGISTRY.with_borrow_mut(|registry| {
+        f(&mut registry.described.entry(id).or_default().borrow_mut());
+    });
 }
 
-/// The invisible child that records its parent's bounds for `id` every frame.
+/// The invisible child that records its parent's bounds for `id` every frame, with what the
+/// parent set until then. The parent is the last element begun with that id.
 pub(super) fn probe(id: SharedString) -> impl IntoElement {
+    let own = REGISTRY.with_borrow_mut(|registry| {
+        let last = registry.described.entry(id.clone()).or_default();
+        last.clone()
+    });
     canvas(
-        move |bounds, window, _| record(window, id, bounds),
+        move |bounds, window, _| record(window, id, bounds, own.borrow().clone()),
         |_, index, window, _| painted(window, index),
     )
     .absolute()
@@ -108,10 +114,14 @@ pub(super) fn probe(id: SharedString) -> impl IntoElement {
     .size_full()
 }
 
-fn record(window: &Window, id: SharedString, bounds: Bounds<Pixels>) -> usize {
+fn record(
+    window: &Window,
+    id: SharedString,
+    bounds: Bounds<Pixels>,
+    description: Description,
+) -> usize {
     let window = window.window_handle().window_id();
     REGISTRY.with_borrow_mut(|registry| {
-        let description = registry.described.get(&id).cloned().unwrap_or_default();
         let frame = registry.windows.entry(window).or_default();
         if frame.phase != Phase::Prepaint || frame.records.len() >= MAX_ENTRIES {
             frame.records.clear();

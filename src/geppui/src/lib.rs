@@ -11,6 +11,7 @@
 
 pub mod actions;
 pub mod anchor;
+pub mod announcer;
 mod appearance;
 pub mod assets;
 pub mod automation;
@@ -50,12 +51,13 @@ pub mod validation;
 
 pub use actions::{DialogButton, DialogButtonKind, TextAction, dialog_button, text_action};
 pub use anchor::{AnchorHandle, anchor_probe};
+pub use announcer::Announcer;
 pub use appearance::{
     Appearance, Clock, FontFamily, Fonts, appearance, appearance_mut, fonts, init, metrics, now,
     theme,
 };
 pub use assets::GeppuiAssets;
-pub use automation::{Accessible, AutomationId};
+pub use automation::{Accessible, Announce, AutomationId};
 pub use button::{Button, IconButton, Titled, button, icon_button, titled};
 pub use controls::{Checkbox, Select, Switch, checkbox, select, switch};
 pub use dialog::{Dialog, dialog};
@@ -70,7 +72,7 @@ pub use list::{
     List, ListRows, ListState, RowAccessibility, RowHeights, RowKey, RowState, ScrollTo,
     SelectionMode, list,
 };
-pub use message_bar::{Announce, MessageBar, message_bar};
+pub use message_bar::{MessageBar, message_bar};
 pub use metrics::{Metrics, Placed, Rect, css_weight};
 pub use motion::{CubicBezier, Transition, Tween};
 pub use outline::{css_dashed_border, dashed_outline, outline_geometry};

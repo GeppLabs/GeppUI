@@ -7,6 +7,8 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use super::entry::{Entry, narrow};
+use super::lost::heir;
 use super::{TreeHierarchy, TreeRow};
 use crate::list::row_keys::{KeySet, find_rows};
 use crate::list::{ListState, RowAccessibility, RowHeights, RowKey, RowState, SelectionMode};
@@ -14,25 +16,6 @@ use crate::list::{ListState, RowAccessibility, RowHeights, RowKey, RowState, Sel
 /// The most rows to make room for before a host gives them: its number may be wrong, and past
 /// this one the rows make room as they come.
 const ROOM: usize = 1 << 20;
-
-/// One shown node. A change of a very large tree reads and moves every row after it, so a row
-/// is kept small.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct Entry {
-    pub key: RowKey,
-    pub depth: u32,
-    /// The position among its siblings and their number.
-    pub sibling: (u32, u32),
-    pub has_children: bool,
-}
-
-const _: () = assert!(size_of::<Entry>() == 24);
-
-/// A place among siblings or their number as a row holds it. It would stop at the largest
-/// number, which 2^32 rows in memory never reach.
-fn narrow(number: usize) -> u32 {
-    u32::try_from(number).unwrap_or(u32::MAX)
-}
 
 /// A tree's state: the shown nodes, the unfolded ones and the list's state. Keep one per
 /// tree in the owning view (clones share it).
@@ -73,7 +56,9 @@ impl TreeState {
     /// (its scroll position, cursor and selection): for a second copy of a tree drawn beside
     /// the first, which follows every change of the rows at no cost. Change the rows through
     /// either; a cursor that a change moves is told to the tree that listens to its cursor
-    /// ([`super::Tree::on_select`]).
+    /// ([`super::Tree::on_select`]). When the rows are read again and both cursors lose their
+    /// nodes, only the one of the state that reads them goes to the nearest node above: the
+    /// other's goes to the row that now has its index.
     pub fn sharing_rows(&self) -> Self {
         let s = self.list.0.borrow();
         let heights = s.mode;
@@ -147,8 +132,9 @@ impl TreeState {
 
     /// Rebuilds the shown nodes from the host's hierarchy at the next frame (after the
     /// hierarchy changed); the unfolded nodes stay unfolded. It asks the host about every
-    /// shown row once. When the cursor's node went, the row that now has its index takes the
-    /// cursor, with no scroll and without [`super::Tree::on_select`].
+    /// shown row once. A cursor whose node went moves as in [`TreeState::replace_children`] of
+    /// the top level, but with no scroll of its own and without [`super::Tree::on_select`]; a
+    /// selection that was cleared stays so.
     pub fn reload(&self) {
         self.inner.borrow_mut().built = false;
     }
@@ -291,11 +277,13 @@ impl TreeState {
     /// hundred thousand rows, with a host that answers at once) or hold most of the rows.
     ///
     /// The cursor stays on its node while that node is still shown. A cursor whose node went
-    /// moves to `parent` (for the top level, to the row that now has its index, whatever came
-    /// or went above it): that row scrolls into view, and [`super::Tree::on_select`] hears it
-    /// when the tree is next drawn. For a change that nobody asked for, first move the cursor
-    /// to a row that stays, with [`crate::ListState::set_cursor`] on [`TreeState::list`]: then
-    /// nothing scrolls and nothing is told.
+    /// moves to the nearest node above it that is still shown, which is `parent` when no nearer
+    /// one is. At the top level, when none of them is still shown, it moves to the row that now
+    /// has its index, whatever came or went above it. That row scrolls into view, and
+    /// [`super::Tree::on_select`] hears it when the tree is next drawn. For a change that nobody
+    /// asked for, first move the cursor to a row that stays, with
+    /// [`crate::ListState::set_cursor`] on [`TreeState::list`]: then nothing scrolls and nothing
+    /// is told.
     ///
     /// The unfolded state of rows that went and did not come back is forgotten. Rows inserted
     /// or removed above the view leave the rows on screen in place. Returns whether rows were
@@ -345,11 +333,7 @@ impl TreeState {
         if removed == 0 && inserted == 0 {
             return disclosure;
         }
-        let lost = cursor.filter(|(key, was)| {
-            let held = (start..end).contains(was) && s.holds(*was, *key);
-            (held || s.shown[start..end].iter().any(|e| e.key == *key))
-                && !rows.iter().any(|e| e.key == *key)
-        });
+        let heir = cursor.and_then(|cursor| heir(cursor, &s.shown, start..end, &rows));
         s.forget_unfolded(start..end, &rows);
         if parent.is_none() {
             s.shown = rows;
@@ -357,8 +341,8 @@ impl TreeState {
             s.shown.splice(start..end, rows);
         }
         s.changed(start, removed, inserted);
-        if let Some((_, was)) = lost {
-            self.move_cursor(&mut s, if parent.is_some() { start - 1 } else { was });
+        if let Some(index) = heir {
+            self.move_cursor(&mut s, index);
         }
         true
     }
@@ -621,12 +605,24 @@ impl TreeState {
             return;
         }
         let rows = self.descendants_of(nodes, None, 0);
+        let cursor = self.list.cursor();
         let mut s = self.inner.borrow_mut();
         let total = s.shown.len();
         let count = rows.len();
+        let heir = cursor.and_then(|cursor| heir(cursor, &s.shown, 0..total, &rows));
         s.shown = rows;
         s.built = true;
         s.changed(0, total, count);
+        if let (Some(index), Some(last)) = (heir, count.checked_sub(1)) {
+            let index = index.min(last);
+            self.list.hand_cursor_to(index, s.shown[index].key);
+        }
+    }
+
+    /// How many rows the tree has room for.
+    #[cfg(test)]
+    pub(super) fn room(&self) -> usize {
+        self.inner.borrow().shown.capacity()
     }
 
     /// The rows under `parent` (at `depth`) in order, depth first, without recursion, with
@@ -640,8 +636,10 @@ impl TreeState {
         parent: Option<RowKey>,
         depth: u32,
     ) -> Vec<Entry> {
-        // The whole tree has about as many rows as before.
-        let mut out = Vec::with_capacity(parent.map_or(self.shown(), |_| 0));
+        // The whole tree has about as many rows as before: with a little spare room, a few more
+        // do not make a list of twice as many.
+        let whole = self.shown();
+        let mut out = Vec::with_capacity(parent.map_or(whole + whole / 64 + 16, |_| 0));
         // The children that wait, those of the deepest node last.
         let mut waiting: Vec<std::vec::IntoIter<Entry>> = Vec::new();
         // The node to ask about next, and its children's depth.

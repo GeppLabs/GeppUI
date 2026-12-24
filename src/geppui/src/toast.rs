@@ -1,12 +1,17 @@
 //! Transient status toast: centred at the bottom of the window,
 //! `bottom_offset` CSS pixels above it, surface colours, 10px radius, no hit testing.
-//! The host decides the lifetime (3.2s is typical).
+//! Assistive technology says its message, after what is being said, when the toast comes and
+//! when the message changes, unless the program asks otherwise ([`Toast::announce`]). The host
+//! decides the lifetime (3.2s is typical).
 use gpui::{
     App, FontWeight, IntoElement, ParentElement, RenderOnce, SharedString, Styled, TextRun, Window,
     deferred, div, rgba,
 };
 
-use crate::{Accessible, AutomationId, Shadow, metrics};
+use crate::{Announce, AutomationId, Shadow, metrics};
+
+#[cfg(test)]
+mod tests;
 
 /// The status toast; build it with [`toast`].
 #[derive(IntoElement)]
@@ -14,6 +19,7 @@ pub struct Toast {
     id: SharedString,
     message: SharedString,
     bottom_offset: f32,
+    announce: Announce,
 }
 
 /// A toast whose automation id is `id`.
@@ -26,6 +32,15 @@ pub fn toast(
         id: id.into(),
         message: message.into(),
         bottom_offset,
+        announce: Announce::Status,
+    }
+}
+
+impl Toast {
+    /// How assistive technology says the message ([`Announce::Status`] by default).
+    pub fn announce(mut self, how: Announce) -> Self {
+        self.announce = how;
+        self
     }
 }
 
@@ -71,24 +86,23 @@ impl RenderOnce for Toast {
                 .flex()
                 .justify_center()
                 .child(
-                    div()
-                        // `role="status"`, `aria-live="polite"`.
-                        .automation_id(self.id.clone())
-                        .accessible_role(gpui::Role::Status)
-                        .accessible_name(self.message.clone())
-                        .w(gpui::px(width))
-                        .px(m.px(16.0))
-                        .py(m.px(10.0))
-                        .rounded(m.px(10.0))
-                        .border(m.border(1.0))
-                        .border_color(t.border)
-                        .bg(t.surface)
-                        .shadow(vec![m.shadow(shadow)])
-                        .text_size(m.px(12.0))
-                        .line_height(m.px(16.0))
-                        .text_color(t.text)
-                        .font_family(crate::fonts(cx).ui.name.clone())
-                        .child(self.message),
+                    self.announce.show(
+                        div()
+                            .automation_id(self.id.clone())
+                            .w(gpui::px(width))
+                            .px(m.px(16.0))
+                            .py(m.px(10.0))
+                            .rounded(m.px(10.0))
+                            .border(m.border(1.0))
+                            .border_color(t.border)
+                            .bg(t.surface)
+                            .shadow(vec![m.shadow(shadow)])
+                            .text_size(m.px(12.0))
+                            .line_height(m.px(16.0))
+                            .text_color(t.text)
+                            .font_family(crate::fonts(cx).ui.name.clone()),
+                        self.message,
+                    ),
                 ),
         )
         // Lowest deferred layer: above the regular content (`z-index: 90`) but under dialogs

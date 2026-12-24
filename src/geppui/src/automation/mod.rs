@@ -19,6 +19,7 @@
 //! padding box. An element that scrolls its own content keeps its automation id on a
 //! wrapper that does not scroll, because the child would join its scrolled content. Builds
 //! without the feature contain neither the child nor the record.
+mod announce;
 mod announced;
 #[cfg(any(test, feature = "automation"))]
 mod registry;
@@ -30,6 +31,7 @@ use gpui::{
     StatefulInteractiveElement, Toggled, accesskit::Live,
 };
 
+pub use announce::Announce;
 use announced::Announced;
 #[cfg(any(test, feature = "automation"))]
 pub use registry::{Shown, elements, role_name};
@@ -173,7 +175,9 @@ pub trait Accessible: StatefulInteractiveElement {
     /// message and not on a panel.
     ///
     /// It comes last: the element it returns takes no more children, styles or states. Where a
-    /// condition decides, the other answer is [`Live::Off`].
+    /// condition decides, the other answer is [`Live::Off`]. For a message, [`Announce`] gives the
+    /// role, the name and this setting together.
+    #[must_use = "the element it returns is the one with the setting"]
     fn accessible_live(self, live: Live) -> impl Element
     where
         Self: Element,
