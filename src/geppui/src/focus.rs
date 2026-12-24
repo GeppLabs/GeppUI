@@ -14,12 +14,19 @@
 //! removed row). An entry whose handle a host still keeps (to return the focus to it later)
 //! names the same handle until the host drops it too; then the entry goes. The entries of a
 //! closed window go with it.
+//!
+//! [`keep()`] keeps the keyboard in a window whose focused element leaves the screen.
 use std::cell::RefCell;
 use std::collections::HashMap;
 
 use gpui::{
-    AnyWindowHandle, App, FocusHandle, Global, SharedString, WeakFocusHandle, Window, WindowId,
+    AnyWindowHandle, App, Entity, FocusHandle, Global, SharedString, WeakFocusHandle, Window,
+    WindowId,
 };
+
+mod keep;
+
+pub use keep::keep;
 
 struct Entry {
     /// Held while the control is drawn, focused or asked for.
@@ -42,6 +49,8 @@ struct WindowFocus {
     entries: HashMap<SharedString, Entry>,
     /// A sweep waits for the next frame.
     sweep_due: bool,
+    /// What keeps the window's keyboard ([`keep()`]).
+    keeper: Option<Entity<keep::Keeper>>,
 }
 
 /// Every window's registry. It lives on the UI thread, which draws every window; the

@@ -2,6 +2,11 @@
 
 One entry per delivered version. The workspace version in `Cargo.toml` equals the first heading below.
 
+## 0.1.4
+
+- When the element that has the focus leaves the screen (a button in a box that closes, a row that is gone), `focus::keep` gives the focus to the nearest element around it that is still there and can have it. Before, nothing had the focus, and the keys reached no element until something was pressed with the pointer. What left takes the focus back when it is on screen again, unless the focus was moved meanwhile. After `Window::blur` an element around has the focus as well. A program calls it where the root view of its window renders, with the focus handle of its outermost element, which takes the focus when nothing nearer is left.
+- Tab goes to a text field. Before, it passed over every one, and only a press, or the program, put the focus there.
+
 ## 0.1.3
 
 - When a tree's rows are read again and the cursor's node is gone, the cursor moves to the nearest node above it that is still shown. Before, `TreeState::replace_children` moved it to the node whose children were read, even with a nearer one still there, and, when the whole tree was read, to the row that now had its index, which could be far away in another part of the tree. When no node above it is still shown, it goes to that row, as before.

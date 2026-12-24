@@ -248,4 +248,15 @@ mod tests {
             "the field is the only tab stop"
         );
     }
+
+    #[gpui::test]
+    fn tab_comes_to_a_field(cx: &mut TestAppContext) {
+        let mut view = open(cx);
+        view.update(|_, window, cx| window.blur(cx));
+        assert!(!view.update(|v, window, cx| v.field.read(cx).is_focused(window)));
+        view.update(|_, window, cx| window.focus_next(cx));
+        assert!(view.update(|v, window, cx| v.field.read(cx).is_focused(window)));
+        view.type_text("x");
+        assert_eq!(text(&view), "x");
+    }
 }
