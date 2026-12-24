@@ -294,6 +294,8 @@ pub struct Button {
     tooltip: Option<SharedString>,
     /// `aria-label` when it differs from the visible label.
     name: Option<SharedString>,
+    /// `aria-description`.
+    description: Option<SharedString>,
     /// `aria-expanded` of a popup or disclosure trigger.
     expanded: Option<bool>,
     /// `max-width` with `min-width: 0`: shrinks in a flex row, the label ends with "…".
@@ -323,6 +325,7 @@ pub fn button(id: impl Into<SharedString>) -> Button {
         disabled: false,
         tooltip: None,
         name: None,
+        description: None,
         expanded: None,
         max_width: None,
         on_click: None,
@@ -419,6 +422,13 @@ impl Button {
         self.name = Some(name.into());
         self
     }
+    /// What assistive technology says after the name (`aria-description`). The tooltip of a
+    /// button with a label or a name of its own is only seen: when it says more, give its text
+    /// here too.
+    pub fn accessible_description(mut self, description: impl Into<SharedString>) -> Self {
+        self.description = Some(description.into());
+        self
+    }
     /// Whether the popup or section this button opens is shown (`aria-expanded`).
     pub fn expanded(mut self, expanded: bool) -> Self {
         self.expanded = Some(expanded);
@@ -459,6 +469,7 @@ impl RenderOnce for Button {
             .or(self.tooltip.clone());
         let (element, state) = pressable(self.id.clone())
             .name_opt(name)
+            .description(self.description.clone())
             .tooltip(self.tooltip.clone())
             .disabled(self.disabled)
             .toggled(self.pressed)

@@ -13,7 +13,7 @@ use super::tests::CHILD;
 use super::tests_host::Listed;
 use super::{TreeHierarchy, TreeNodes, TreeRow, TreeState, tree};
 use crate::AutomationId;
-use crate::list::RowKey;
+use crate::list::{RowKey, ScrollTo};
 use crate::testing::ViewTest;
 
 /// [`Listed`]'s nodes, each row wrapped whole in `files-whole-{key}` (20px tall, `pad`
@@ -229,6 +229,32 @@ fn measured_rows_take_their_own_height(cx: &mut TestAppContext) {
     let root_2 = view.bounds("files-row-2");
     let first = view.bounds("files-row-1");
     assert_eq!(root_2.top() - first.top(), px(20.0 + 20.0 + 60.0 + 20.0));
+}
+
+#[gpui::test]
+fn a_taller_row_that_comes_into_view_moves_no_row_that_stays(cx: &mut TestAppContext) {
+    // Root 1's second child is measured in the first frame; root 18 has never been drawn.
+    let mut view = open(cx, TreeState::measured(20.0), |f| {
+        f.own.extend([(CHILD + 1, 60.0), (18, 60.0)]);
+    });
+    view.update(|h, _, cx| {
+        h.state.list().scroll_to(3 + 29, ScrollTo::Top);
+        cx.notify();
+    });
+    let below_the_top = |view: &mut ViewTest<Host>, root: RowKey| {
+        view.bounds(&format!("files-row-{root}")).top() - view.bounds("files").top()
+    };
+    assert_eq!(below_the_top(&mut view, 33), px(60.0));
+    // Another program takes away roots 20 to 32, the three in view above root 33 among them.
+    view.update(|h, _, cx| {
+        for root in 20..=32 {
+            assert!(h.state.remove_child(None, root, h.nodes.as_ref()));
+        }
+        cx.notify();
+    });
+    assert_eq!(below_the_top(&mut view, 33), px(60.0));
+    assert_eq!(below_the_top(&mut view, 19), px(40.0));
+    assert_eq!(below_the_top(&mut view, 18), px(-20.0), "60px tall");
 }
 
 #[gpui::test]

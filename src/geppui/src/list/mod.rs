@@ -25,10 +25,15 @@
 //!
 //! The cursor, the selection and the scroll position follow rows by key: when the provider's
 //! [`ListRows::revision`] changes, the cursor moves to its row's new place and the top row
-//! stays where it was. A key or a press that comes after such a change and before the next
-//! frame acts on its row by key: the cursor's row, or the row drawn under the pointer. A
-//! list that keeps its cursor in view ([`List::keep_cursor_in_view`]) scrolls as little as
-//! needed to keep the cursor's row whole on screen when it gets shorter.
+//! stays where it was; when the top row went, the next row in view that is still there stays
+//! where it was, and when they all went the list keeps its distance from the top. When the
+//! cursor's row went, the row that now has its index takes the cursor, with no scroll and
+//! without a word to the host. A host may move the cursor without a scroll
+//! ([`ListState::set_cursor`]). A key or a press that comes
+//! after such a change and before the next frame acts on its row by key: the cursor's row, or
+//! the row drawn under the pointer. A list that keeps its cursor in view
+//! ([`List::keep_cursor_in_view`]) scrolls as little as needed to keep the cursor's row whole on
+//! screen when it gets shorter.
 //!
 //! For assistive technology the list has its id, role and name; each shown row is named
 //! `{list id}-row-{key}` with its role, name, description (when the provider gives one),
@@ -42,11 +47,18 @@
 mod body;
 pub(crate) mod heights;
 mod keys;
+pub(crate) mod row_keys;
 mod state;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_hold;
+#[cfg(test)]
 mod tests_keep;
+#[cfg(test)]
+mod tests_measured;
+#[cfg(test)]
+mod tests_row_keys;
 #[cfg(test)]
 mod tests_work;
 
@@ -71,7 +83,8 @@ pub const TYPE_AHEAD_MS: f64 = 750.0;
 /// A row's stable key: a number that stays with the row's data while rows are added,
 /// removed or moved (a record's id, or an index into a table that only grows). It names
 /// the row's element (`{list id}-row-{key}`) and keeps the row's cursor, selection and
-/// element state.
+/// element state. Keys are the host's own numbers: the sets of them are quick, and not made to
+/// resist numbers chosen from outside to slow them down.
 pub type RowKey = u64;
 
 /// How tall a list's rows are.
@@ -142,11 +155,12 @@ pub struct RowAccessibility {
 /// [`ListRows::revision`] costs more, by mode, so a provider changes it only when its rows
 /// did, never per frame:
 /// - rows of one height and one selected row: nothing per row, plus [`ListRows::index_of`]
-///   for the cursor, the range anchor and the top row (the default checks their previous
-///   index first and reads every key only when they moved);
+///   for the cursor, the range anchor, the top row and a row with a scroll not made yet (the
+///   default checks their previous index first and reads every key only when they moved), and
+///   one [`ListRows::indices_of`] for the other rows in view when the top one went;
 /// - rows of known heights ([`RowHeights::Known`]): one `height` per row;
-/// - measured rows ([`RowHeights::Measured`]): [`ListRows::index_of`] for each row measured
-///   at another height than the estimate;
+/// - measured rows ([`RowHeights::Measured`]): one [`ListRows::indices_of`] for the rows
+///   measured at another height than the estimate;
 /// - several rows with a selection ([`SelectionMode::Multiple`]): one `key` per row.
 pub trait ListRows {
     /// The number of rows.
@@ -169,13 +183,24 @@ pub trait ListRows {
     }
     /// The index of the row of `key`, which was at index `was` before the revision changed.
     /// The default looks at `was` first, then at every row; a provider that knows how its
-    /// rows moved answers at once. Called a few times per change of the revision, never per
-    /// frame.
+    /// rows moved answers at once, here and in [`ListRows::indices_of`]. Called a few times per
+    /// change of the revision, never per frame.
     fn index_of(&self, key: RowKey, was: usize) -> Option<usize> {
         if was < self.count() && self.key(was) == key {
             return Some(was);
         }
         (0..self.count()).find(|i| self.key(*i) == key)
+    }
+    /// [`ListRows::index_of`] for several rows at once: the index of each of `rows` (a key, no
+    /// key twice, and the index it had before the revision changed), in their order. The
+    /// default looks at each one's previous index, then reads the keys once, until it has found
+    /// them all, which is every key when one of them went. A provider with an `index_of` of its
+    /// own writes this too, or its rows are read here; one that wraps another hands both on.
+    /// Called at most twice per change of the revision, never per frame.
+    fn indices_of(&self, rows: &[(RowKey, usize)]) -> Vec<Option<usize>> {
+        let count = self.count();
+        let at_once = |key, was| (was < count && self.key(was) == key).then_some(was);
+        row_keys::find_rows(rows, at_once, (0..count).map(|index| self.key(index)))
     }
     /// The row's place in a hierarchy, for assistive technology (a tree's rows).
     fn accessibility(&self, _index: usize) -> RowAccessibility {

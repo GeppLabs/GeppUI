@@ -19,6 +19,7 @@
 //! padding box. An element that scrolls its own content keeps its automation id on a
 //! wrapper that does not scroll, because the child would join its scrolled content. Builds
 //! without the feature contain neither the child nor the record.
+mod announced;
 #[cfg(any(test, feature = "automation"))]
 mod registry;
 #[cfg(test)]
@@ -26,9 +27,10 @@ mod tests;
 
 use gpui::{
     Div, Element, InteractiveElement, ParentElement, Role, SharedString, Stateful,
-    StatefulInteractiveElement, Toggled,
+    StatefulInteractiveElement, Toggled, accesskit::Live,
 };
 
+use announced::Announced;
 #[cfg(any(test, feature = "automation"))]
 pub use registry::{Shown, elements, role_name};
 
@@ -134,8 +136,8 @@ pub fn id_part(raw: &str) -> String {
 }
 
 /// The accessibility role, name, description and states of an element. Each call sets the
-/// framework's accessibility property of the same meaning and, with the `automation`
-/// feature, records it for the element's automation id, so call it after
+/// framework's accessibility property of the same meaning, where it has one, and, with the
+/// `automation` feature, records it for the element's automation id, so call it after
 /// `.automation_id(id)`.
 pub trait Accessible: StatefulInteractiveElement {
     /// The element's role and name.
@@ -143,7 +145,8 @@ pub trait Accessible: StatefulInteractiveElement {
         self.accessible_role(role).accessible_name(name)
     }
 
-    /// The element's role.
+    /// The element's role. A role alone is never said by itself, not even a status or an
+    /// alert: [`Accessible::accessible_live`] asks for that.
     fn accessible_role(self, role: Role) -> Self {
         describe(self, |d| d.role = Some(role)).role(role)
     }
@@ -160,6 +163,25 @@ pub trait Accessible: StatefulInteractiveElement {
         let description: SharedString = description.into();
         let text = description.clone();
         describe(self, move |d| d.description = Some(description)).aria_description(text)
+    }
+
+    /// Whether assistive technology says the element's name when the element comes or its name
+    /// changes: after what is being said ([`Live::Polite`]) or at once ([`Live::Assertive`]).
+    /// The element needs a role and a name. A [`Role::Label`] is said by its value instead, so
+    /// it needs `aria_value` too; on macOS that goes for every role. It holds for every named
+    /// element inside as well, unless that one asks for [`Live::Off`], so it belongs on a
+    /// message and not on a panel.
+    ///
+    /// It comes last: the element it returns takes no more children, styles or states. Where a
+    /// condition decides, the other answer is [`Live::Off`].
+    fn accessible_live(self, live: Live) -> impl Element
+    where
+        Self: Element,
+    {
+        Announced {
+            element: describe(self, |d| d.live = Some(live)),
+            live,
+        }
     }
 
     /// Whether the element is the selected one of its set.
@@ -214,6 +236,7 @@ pub(crate) struct Description {
     pub role: Option<Role>,
     pub name: Option<SharedString>,
     pub description: Option<SharedString>,
+    pub live: Option<Live>,
     pub selected: Option<bool>,
     pub expanded: Option<bool>,
     pub toggled: Option<Toggled>,

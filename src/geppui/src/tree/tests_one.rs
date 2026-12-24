@@ -14,13 +14,13 @@ const LINE: RowKey = 1 << 40;
 
 /// A hierarchy of explicit child lists: roots `1..=roots`, each with `each` children, the
 /// child `i` of root `r` being `r * 1_000_000 + i`. It counts the questions.
-struct Lists {
+pub(super) struct Lists {
     children: RefCell<HashMap<Option<RowKey>, Vec<RowKey>>>,
     asked: Cell<usize>,
 }
 
 impl Lists {
-    fn new(roots: u64, each: u64) -> Self {
+    pub fn new(roots: u64, each: u64) -> Self {
         let mut children = HashMap::new();
         children.insert(None, (1..=roots).collect());
         for root in 1..=roots {
@@ -37,8 +37,14 @@ impl Lists {
         self.asked.replace(0)
     }
 
-    fn edit(&self, parent: Option<RowKey>, f: impl FnOnce(&mut Vec<RowKey>)) {
+    pub fn edit(&self, parent: Option<RowKey>, f: impl FnOnce(&mut Vec<RowKey>)) {
         f(self.children.borrow_mut().entry(parent).or_default());
+    }
+
+    /// The children of `parent`, not counted as a question.
+    pub fn of(&self, parent: Option<RowKey>) -> Vec<RowKey> {
+        let children = self.children.borrow();
+        children.get(&parent).cloned().unwrap_or_default()
     }
 
     fn ask(&self) {
@@ -70,9 +76,9 @@ impl TreeHierarchy for Lists {
 
 /// Each shown row: its key, depth, place among its siblings and their number, and whether
 /// it shows children.
-type Row = (RowKey, usize, Option<(usize, usize)>, Option<bool>);
+pub(super) type Row = (RowKey, usize, Option<(usize, usize)>, Option<bool>);
 
-fn rows(state: &TreeState) -> Vec<Row> {
+pub(super) fn rows(state: &TreeState) -> Vec<Row> {
     (0..state.shown())
         .filter_map(|i| {
             let (key, depth) = state.row(i)?;
@@ -80,6 +86,26 @@ fn rows(state: &TreeState) -> Vec<Row> {
             Some((key, depth, shown.position, shown.expanded))
         })
         .collect()
+}
+
+/// The rows below `parent`, at `depth`, as a host's lists say without a tree: `children` gives
+/// a node's, `unfolded` whether it is unfolded.
+pub(super) fn below(
+    children: &dyn Fn(Option<RowKey>) -> Vec<RowKey>,
+    unfolded: &dyn Fn(RowKey) -> bool,
+    parent: Option<RowKey>,
+    depth: usize,
+) -> Vec<Row> {
+    let listed = children(parent);
+    let mut out = Vec::new();
+    for (place, key) in listed.iter().enumerate() {
+        let open = (!children(Some(*key)).is_empty()).then(|| unfolded(*key));
+        out.push((*key, depth, Some((place + 1, listed.len())), open));
+        if open == Some(true) {
+            out.extend(below(children, unfolded, Some(*key), depth + 1));
+        }
+    }
+    out
 }
 
 /// The rows a tree built afresh over `lists`, with the same nodes unfolded, shows.
@@ -190,10 +216,14 @@ fn the_last_child_taken_away_leaves_its_parent_without_children() {
 #[test]
 fn a_child_whose_key_a_sibling_has_changes_nothing() {
     let lists = Lists::new(3, 10);
+    // Root 2's fourth child is unfolded: its rows are no siblings of the new one.
+    let below: [RowKey; 2] = [21, 22];
+    lists.edit(Some(2_000_003), |listed| listed.extend(below));
     let state = TreeState::new(20.0);
-    state.mark_expanded([2]);
+    state.mark_expanded([2, 2_000_003]);
     state.build(&lists);
     let before = rows(&state);
+    assert_eq!(before.len(), 3 + 10 + 2);
     // The host lists root 2's eighth child twice, the new one sixth: the pass has moved the
     // places of the children it met before it finds the key, and takes that back.
     lists.edit(Some(2), |listed| listed.insert(5, 2_000_007));
@@ -207,15 +237,22 @@ fn a_child_whose_key_a_sibling_has_changes_nothing() {
 
 #[test]
 fn a_parent_recorded_unfolded_whose_rows_were_never_built_is_read_whole() {
-    let lists = Lists::new(3, 10);
-    let state = TreeState::new(20.0);
-    state.build(&lists);
-    // Root 2 is recorded unfolded, its rows not inserted; then the host adds a child.
-    state.mark_expanded([2]);
-    lists.edit(Some(2), |listed| listed.insert(0, LINE));
-    lists.taken();
-    assert!(state.insert_child(Some(2), 0, &lists));
-    // Whether it has children, their number, then each child and whether it has children.
-    assert_eq!(lists.taken(), 2 + 2 * 11);
-    assert_eq!(rows(&state), fresh(&lists, &[2]), "all its children show");
+    // A root between others, and the last one.
+    for root in [2, 3] {
+        let lists = Lists::new(3, 10);
+        let state = TreeState::new(20.0);
+        state.build(&lists);
+        // It is recorded unfolded, its rows not inserted; then the host adds a child.
+        state.mark_expanded([root]);
+        lists.edit(Some(root), |listed| listed.insert(0, LINE));
+        lists.taken();
+        assert!(state.insert_child(Some(root), 0, &lists));
+        // Whether it has children, their number, then each child and whether it has children.
+        assert_eq!(lists.taken(), 2 + 2 * 11);
+        assert_eq!(
+            rows(&state),
+            fresh(&lists, &[root]),
+            "all its children show"
+        );
+    }
 }

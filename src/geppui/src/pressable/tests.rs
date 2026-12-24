@@ -316,3 +316,45 @@ fn a_still_hover_asks_for_no_frame_as_the_pointer_comes(cx: &mut TestAppContext)
         .update(|window, cx| window.simulate_next_frame(cx));
     assert_eq!(frames, 0, "no frame asked for while the pointer rests");
 }
+
+/// Elements that say more than their names, and a button whose tooltip is all it has.
+struct Described;
+
+impl Render for Described {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let discard = |id: &'static str| {
+            crate::button(id)
+                .label("Discard")
+                .tooltip("The changes will be lost.")
+        };
+        div()
+            .child(
+                pressable("row")
+                    .name("Row")
+                    .description(Some("Two notes".into()))
+                    .child("Row"),
+            )
+            .child(discard("described").accessible_description("The changes will be lost."))
+            .child(
+                discard("described-disabled")
+                    .accessible_description("The changes will be lost.")
+                    .disabled(true),
+            )
+            .child(discard("tooltip-only"))
+    }
+}
+
+#[gpui::test]
+fn a_description_is_what_the_caller_gives_and_a_tooltip_is_only_seen(cx: &mut TestAppContext) {
+    let mut view = ViewTest::open(cx, (200.0, 200.0), |_, _| Described);
+    let shown = view.elements();
+    let said = |id: &str| {
+        let element = shown.iter().find(|e| e.id == id).expect("it is on screen");
+        (element.name.as_deref(), element.description.as_deref())
+    };
+    let lost = Some("The changes will be lost.");
+    assert_eq!(said("row"), (Some("Row"), Some("Two notes")));
+    assert_eq!(said("described"), (Some("Discard"), lost));
+    assert_eq!(said("described-disabled"), (Some("Discard"), lost));
+    assert_eq!(said("tooltip-only"), (Some("Discard"), None));
+}

@@ -28,6 +28,7 @@ pub mod input_frame;
 pub mod keymap;
 mod labels;
 pub mod list;
+pub mod message_bar;
 pub mod metrics;
 pub mod motion;
 pub mod outline;
@@ -69,6 +70,7 @@ pub use list::{
     List, ListRows, ListState, RowAccessibility, RowHeights, RowKey, RowState, ScrollTo,
     SelectionMode, list,
 };
+pub use message_bar::{Announce, MessageBar, message_bar};
 pub use metrics::{Metrics, Placed, Rect, css_weight};
 pub use motion::{CubicBezier, Transition, Tween};
 pub use outline::{css_dashed_border, dashed_outline, outline_geometry};

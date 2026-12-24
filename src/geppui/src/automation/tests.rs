@@ -1,10 +1,15 @@
-//! Automation ids: well-formed names, and the per-window record of what each frame drew.
+//! Automation ids: well-formed names, the per-window record of what each frame drew, and the
+//! accessibility node an element writes.
 use gpui::{
-    Context, IntoElement, ParentElement, Render, Role, Styled, TestAppContext, Toggled, Window,
-    div, prelude::FluentBuilder, px,
+    Context, Div, Element, ElementId, IntoElement, ParentElement, Render, Role, Stateful, Styled,
+    TestAppContext, Toggled, Window,
+    accesskit::{Live, Node},
+    div,
+    prelude::FluentBuilder,
+    px,
 };
 
-use super::{Accessible, AutomationId, id_part, role_name, well_formed};
+use super::{Accessible, AutomationId, announced::Announced, id_part, role_name, well_formed};
 use crate::testing::ViewTest;
 
 #[test]
@@ -117,6 +122,42 @@ fn each_frame_records_the_ids_it_drew_with_their_bounds_and_description(cx: &mut
     let shown = view.elements();
     assert_eq!(shown.len(), 1);
     assert_eq!(shown[0].states, ["on"]);
+}
+
+/// The record above is the library's own; the platform gets the node that the element writes.
+#[test]
+fn what_an_element_says_of_itself_is_in_its_node() {
+    let mut boxed = div()
+        .automation_id("notes-row")
+        .accessible(Role::TreeItem, "notes.md")
+        .accessible_description("Changed")
+        .accessible_selected(true)
+        .accessible_expanded(false)
+        .accessible_toggled(Toggled::Mixed)
+        .accessible_level(3)
+        .accessible_position(2, 7)
+        .accessible_live(Live::Polite)
+        .into_any_element();
+    let element = boxed
+        .downcast_mut::<Announced<Stateful<Div>>>()
+        .expect("the tree holds the element with its live setting");
+    // Without an id and a role the framework gives an element no node.
+    assert_eq!(element.id(), Some(ElementId::Name("notes-row".into())));
+    assert_eq!(element.a11y_role(), Some(Role::TreeItem));
+    let mut node = Node::new(Role::TreeItem);
+    element.write_a11y_info(&mut node);
+    assert_eq!(node.author_id(), Some("notes-row"));
+    assert_eq!(node.label(), Some("notes.md"));
+    assert_eq!(node.description(), Some("Changed"));
+    assert_eq!(node.is_selected(), Some(true));
+    assert_eq!(node.is_expanded(), Some(false));
+    assert_eq!(node.toggled(), Some(Toggled::Mixed));
+    assert_eq!(node.level(), Some(3));
+    assert_eq!(
+        (node.position_in_set(), node.size_of_set()),
+        (Some(2), Some(7))
+    );
+    assert_eq!(node.live(), Some(Live::Polite));
 }
 
 struct Twins;

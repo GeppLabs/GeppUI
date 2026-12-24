@@ -26,7 +26,7 @@ pub(super) struct Rows {
     /// Answers type-ahead from an index of its own (here: never a match).
     pub indexed: bool,
     pub finds: Cell<usize>,
-    /// `index_of` calls, and the last row built.
+    /// The rows `index_of` and `indices_of` were asked about, and the last row built.
     pub index_ofs: Cell<usize>,
     pub last_built: Cell<usize>,
 }
@@ -114,6 +114,11 @@ impl ListRows for Rows {
         let index = key.checked_sub(self.base.get())? as usize;
         (index < self.count.get()).then_some(index)
     }
+    fn indices_of(&self, rows: &[(RowKey, usize)]) -> Vec<Option<usize>> {
+        rows.iter()
+            .map(|(key, was)| self.index_of(*key, *was))
+            .collect()
+    }
     fn find_prefix(&self, prefix: &str, start: usize) -> Option<usize> {
         if !self.indexed {
             let count = self.count();
@@ -196,7 +201,7 @@ pub(super) fn cursor(view: &ViewTest<Host>) -> Option<usize> {
     state(view).cursor().map(|(_, i)| i)
 }
 
-pub(super) fn wheel(view: &mut ViewTest<Host>, dy: f32) {
+pub(super) fn wheel<V: 'static>(view: &mut ViewTest<V>, dy: f32) {
     let at = view.bounds("items").center();
     view.cx().simulate_event(ScrollEvent {
         position: at,

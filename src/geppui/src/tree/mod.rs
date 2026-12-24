@@ -7,7 +7,8 @@
 //! that were already unfolded) and folding removes only them, so a tree of a hundred thousand
 //! rows asks the host only about the node that changes; finding a node by key and moving the
 //! rows after it are done in memory, in proportion to the shown rows. The list's cursor and
-//! top row follow their nodes through the change at once.
+//! top row follow their nodes through the change at once; a cursor whose node goes with a fold
+//! or a change of a node's children moves to that node, which scrolls into view.
 //!
 //! A host that keeps the unfolded nodes in its own state hears every fold and unfold the tree
 //! makes ([`Tree::on_toggled`]) and tells the tree of its own by key
@@ -38,9 +39,17 @@ mod state;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_each;
+#[cfg(test)]
+mod tests_hold;
+#[cfg(test)]
 mod tests_host;
 #[cfg(test)]
+mod tests_model;
+#[cfg(test)]
 mod tests_one;
+#[cfg(test)]
+mod tests_passes;
 #[cfg(test)]
 mod tests_rows;
 #[cfg(test)]
@@ -96,7 +105,8 @@ pub struct TreeRow {
 pub trait TreeHierarchy {
     /// The number of children of `parent`.
     fn children(&self, parent: Option<RowKey>) -> usize;
-    /// The key of `parent`'s child `index`; keys are unique in the whole tree.
+    /// The key of `parent`'s child `index`: a number of the host's own ([`RowKey`]), unique in
+    /// the whole tree.
     fn child(&self, parent: Option<RowKey>, index: usize) -> RowKey;
     /// Whether `node` has children (it can be unfolded). A host that lists children only
     /// when a node is unfolded answers for a node it has not listed yet. Asked mostly right
@@ -105,6 +115,22 @@ pub trait TreeHierarchy {
     /// [`TreeState::remove_child`]).
     fn has_children(&self, node: RowKey) -> bool {
         self.children(Some(node)) > 0
+    }
+    /// Gives `take` the children of `parent` in order, each with whether it has children:
+    /// `count` of them, as [`TreeHierarchy::children`] just answered. The tree reads every
+    /// node whose rows it builds with this one call: the first rows and those of
+    /// [`TreeState::reload`], and a node unfolded or replaced.
+    ///
+    /// The default asks [`TreeHierarchy::child`] and [`TreeHierarchy::has_children`] about
+    /// each. A host that has the children in a list goes through it once instead, with the
+    /// same answers: `take` never calls the host, so the host may hold its own borrow
+    /// meanwhile. A host that wraps another hands this call on to it. Children past `count`
+    /// are left out.
+    fn each_child(&self, parent: Option<RowKey>, count: usize, take: &mut dyn FnMut(RowKey, bool)) {
+        for index in 0..count {
+            let key = self.child(parent, index);
+            take(key, self.has_children(key));
+        }
     }
 }
 
@@ -327,6 +353,9 @@ impl ListRows for Rows {
     }
     fn index_of(&self, key: RowKey, was: usize) -> Option<usize> {
         self.shared.tree.locate(key, was)
+    }
+    fn indices_of(&self, rows: &[(RowKey, usize)]) -> Vec<Option<usize>> {
+        self.shared.tree.locate_all(rows)
     }
     fn accessibility(&self, index: usize) -> RowAccessibility {
         self.shared.tree.accessibility(index)

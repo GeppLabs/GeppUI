@@ -269,6 +269,7 @@ pub struct Pressable {
     id: SharedString,
     role: Role,
     name: Option<SharedString>,
+    description: Option<SharedString>,
     tooltip: Option<SharedString>,
     disabled: bool,
     dimmed: Option<f32>,
@@ -293,6 +294,7 @@ pub fn pressable(id: impl Into<SharedString>) -> Pressable {
         id,
         role: Role::Button,
         name: None,
+        description: None,
         tooltip: None,
         disabled: false,
         dimmed: Some(0.5),
@@ -349,6 +351,13 @@ impl Pressable {
     /// The accessible name, when there is one.
     pub fn name_opt(mut self, name: Option<SharedString>) -> Self {
         self.name = name;
+        self
+    }
+    /// The accessible description, when there is one: what assistive technology says after the
+    /// name. A tooltip is only seen, so a caller whose tooltip says more than the name gives
+    /// its text here too.
+    pub fn description(mut self, description: Option<SharedString>) -> Self {
+        self.description = description;
         self
     }
     /// A `title`-like tooltip: shown while the pointer rests over the enabled element,
@@ -471,6 +480,9 @@ impl Pressable {
             .accessible_role(self.role)
             .when(disabled, |el| el.accessible_disabled())
             .when_some(self.name, |el, name| el.accessible_name(name))
+            .when_some(self.description, |el, description| {
+                el.accessible_description(description)
+            })
             .when_some(self.selected, |el, selected| {
                 el.accessible_selected(selected)
             })

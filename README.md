@@ -9,7 +9,7 @@ Windows is the validated system; Linux and macOS come later.
 | Crate | What it is |
 | --- | --- |
 | `src/geppui-board` | GeppUI Board: a pure layout engine for boards of widgets (areas, arrangements, reflow, guides, transfers, edit transactions). No dependencies. |
-| `src/geppui` | GeppUI: the components (appearance and themes, metrics, motion, buttons and other controls, text field, popover, dialog, scroll area, virtual list and tree, tab strip, splitter, toast, a code editor) and their keymap, focus registry and automation ids. |
+| `src/geppui` | GeppUI: the components (appearance and themes, metrics, motion, buttons and other controls, text field, popover, dialog, scroll area, virtual list and tree, tab strip, splitter, message bar, toast, a code editor) and their keymap, focus registry and automation ids. |
 | `src/geppui-board-view` | The Board component: draws a board of widgets and runs its drag, resize, guide and transfer gestures over the layout engine. |
 | `examples/geppui-consumer` | A small program, with its own workspace and lockfile, that uses only the public API of `geppui` and `geppui-board-view`. |
 

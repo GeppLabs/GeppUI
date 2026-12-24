@@ -2,6 +2,20 @@
 
 One entry per delivered version. The workspace version in `Cargo.toml` equals the first heading below.
 
+## 0.1.2
+
+- When the rows of a list or a tree change and the row at the top of the view goes, the next row in view that is still there stays where it was on screen. Before, the rows moved up by the height of what went above it.
+- In lists whose rows are measured, a taller row shown for the first time no longer pushes down the row that stayed through a change, nor out of view the row a scroll was asked for.
+- When the rows change before the next frame, a scroll made in the same moment is no longer lost, and a scroll asked for with `ListState::select` goes to its row by key; one asked for with `ListState::scroll_to` goes to the row that has the index at that frame. A cursor set before the first frame follows its row too.
+- `ListState::set_cursor` moves the cursor to a row without a scroll and without telling the program, for rows that change without the person asking. When a node goes with the cursor on it, the cursor still moves to the parent whose children changed, or, when the whole tree is read again, to the row that now has its index; `replace_children` and `remove_child` also scroll that row into view. Called before them, with a row that stays, `set_cursor` keeps the view where it is.
+- When a change of the rows moves a tree's cursor, `Tree::on_select` hears the index that the row has when the tree is drawn. Before, another change in the same moment could leave that index wrong.
+- A new component, `message_bar`: a message about what a panel shows, with the actions that answer it, in a band above the panel's content. It takes its own height and never the focus, and its actions go under the message where the panel is narrow. With `Announce` the program chooses how assistive technology says the message: as a status, as an alert, or only when the person reads it.
+- `Accessible::accessible_live`, the last call on an element, has assistive technology say the element's name when the element comes or its name changes. A role alone, a status or an alert included, is never said by itself.
+- `automation::Shown` (feature `automation`) has a new field, `live`: how the element asked for its name to be said. Code that builds a `Shown` field by field, or takes it apart without `..`, needs it to compile.
+- `Button::accessible_description` and `Pressable::description` give a control a text that assistive technology says after its name. The tooltip of a control with a label or a name of its own is still only seen: a program whose tooltip says more gives its text here too.
+- Each shown row of a tree takes 24 bytes of memory in place of 40, and adding or taking away a child goes over the rows of its parent fewer times. Row keys are the program's own numbers: a tree's sets of them are quicker, and no longer resist numbers chosen from outside to slow them down.
+- Two new methods with defaults. `TreeHierarchy::each_child` gives the children of a node in one call wherever the tree builds rows, which a program with its nodes in a list answers in one pass. `ListRows::indices_of` finds several rows at once: a program with a `ListRows::index_of` of its own writes this one too, or the list reads the keys of its rows to find them.
+
 ## 0.1.1
 
 - Nothing changes for a program that uses the libraries: the same public API, the same icons and the same behavior.

@@ -12,7 +12,8 @@
 use std::{cell::RefCell, collections::HashMap};
 
 use gpui::{
-    Bounds, IntoElement, Pixels, Role, SharedString, Styled, Toggled, Window, WindowId, canvas,
+    Bounds, IntoElement, Pixels, Role, SharedString, Styled, Toggled, Window, WindowId,
+    accesskit::Live, canvas,
 };
 
 use super::Description;
@@ -34,6 +35,8 @@ pub struct Shown {
     pub name: Option<SharedString>,
     /// The accessible description, when the element set one.
     pub description: Option<SharedString>,
+    /// How the element asked for its name to be said when it comes or changes, if it did.
+    pub live: Option<Live>,
     /// The states the element set: `selected`, `expanded` or `collapsed`, `on`, `off` or
     /// `mixed` (a toggle), and `disabled`.
     pub states: Vec<&'static str>,
@@ -182,6 +185,7 @@ fn shown(record: &Record) -> Shown {
         role: d.role,
         name: d.name.clone(),
         description: d.description.clone(),
+        live: d.live,
         states,
         level: d.level,
         position: d.position,

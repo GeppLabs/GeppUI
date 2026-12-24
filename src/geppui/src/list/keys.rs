@@ -92,7 +92,7 @@ impl Shared {
                 return;
             }
             s.cursor = Some((key, index));
-            s.pending = Some((index, super::ScrollTo::Nearest));
+            s.show(index, key);
         }
         self.redraw(window, cx);
         if let Some(handler) = &self.on_select {

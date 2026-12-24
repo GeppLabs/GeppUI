@@ -64,6 +64,29 @@ fn a_list_that_keeps_its_cursor_in_view_follows_it_as_it_gets_shorter(cx: &mut T
 }
 
 #[gpui::test]
+fn rows_that_go_as_the_list_gets_shorter_leave_the_cursor_in_view(cx: &mut TestAppContext) {
+    // The first 22 rows go, and the list stops at its top with row 30 whole, 160px down; or the
+    // last five, and it stops at its end with row 985 at the top.
+    for (wheeled, cursor, base, scrolled) in
+        [(-405.0, 30, 22, 30.0), (-1_000_000.0, 985, 0, 985.0 * 20.0)]
+    {
+        let mut view = keeping(cx, true);
+        wheel(&mut view, wheeled);
+        view.update(|host, _, cx| {
+            host.state.set_cursor(cursor as usize, cursor);
+            host.rows.base.set(base);
+            host.rows.count.set(if base == 0 { 995 } else { 978 });
+            host.rows.revision.set(1);
+            host.height = 150.0;
+            cx.notify();
+        });
+        view.settle();
+        assert!(whole_in_view(&mut view, cursor), "row {cursor}");
+        assert_eq!(state(&view).scroll_top(), scrolled, "row {cursor}");
+    }
+}
+
+#[gpui::test]
 fn a_cursor_s_row_out_of_view_or_still_whole_moves_nothing(cx: &mut TestAppContext) {
     // A cursor's row the wheel took out of view stays out.
     let mut view = keeping(cx, true);

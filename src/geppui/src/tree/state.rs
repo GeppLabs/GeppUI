@@ -5,20 +5,33 @@
 //! state borrowed; finding a node by key and moving the rows after it are done in memory, at
 //! a cost in proportion to the shown rows.
 use std::cell::RefCell;
-use std::collections::HashSet;
 use std::rc::Rc;
 
 use super::{TreeHierarchy, TreeRow};
+use crate::list::row_keys::{KeySet, find_rows};
 use crate::list::{ListState, RowAccessibility, RowHeights, RowKey, RowState, SelectionMode};
 
-/// One shown node.
+/// The most rows to make room for before a host gives them: its number may be wrong, and past
+/// this one the rows make room as they come.
+const ROOM: usize = 1 << 20;
+
+/// One shown node. A change of a very large tree reads and moves every row after it, so a row
+/// is kept small.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Entry {
     pub key: RowKey,
-    pub depth: usize,
+    pub depth: u32,
     /// The position among its siblings and their number.
-    pub sibling: (usize, usize),
+    pub sibling: (u32, u32),
     pub has_children: bool,
+}
+
+const _: () = assert!(size_of::<Entry>() == 24);
+
+/// A place among siblings or their number as a row holds it. It would stop at the largest
+/// number, which 2^32 rows in memory never reach.
+fn narrow(number: usize) -> u32 {
+    u32::try_from(number).unwrap_or(u32::MAX)
 }
 
 /// A tree's state: the shown nodes, the unfolded ones and the list's state. Keep one per
@@ -31,7 +44,7 @@ pub struct TreeState {
 
 struct Inner {
     shown: Vec<Entry>,
-    expanded: HashSet<RowKey>,
+    expanded: KeySet,
     built: bool,
     revision: u64,
     /// The last change of the shown rows: where, how many went and how many came.
@@ -75,7 +88,7 @@ impl TreeState {
         Self {
             inner: Rc::new(RefCell::new(Inner {
                 shown: Vec::new(),
-                expanded: HashSet::new(),
+                expanded: KeySet::default(),
                 built: false,
                 revision: 0,
                 change: None,
@@ -101,7 +114,7 @@ impl TreeState {
             .borrow()
             .shown
             .get(index)
-            .map(|e| (e.key, e.depth))
+            .map(|e| (e.key, e.depth as usize))
     }
 
     /// Whether `node` is unfolded.
@@ -110,27 +123,32 @@ impl TreeState {
     }
 
     /// The shown row of `node`, if it is shown. It looks first where the node most likely is
-    /// (the cursor's row, the rows the last frame built, then the rows above them, where
-    /// their parents are), then at the rest: it reads shown keys, never the host, at a cost
-    /// in proportion to the shown rows when the node is far from the view or not shown.
+    /// (the cursor's row, the rows the last frame built, those around them, then outwards from
+    /// the last change, near which the next one of several is): it reads shown keys, never the
+    /// host, at a cost in proportion to the shown rows when the node is far from all of them or
+    /// not shown.
     pub fn index_of(&self, node: RowKey) -> Option<usize> {
+        /// The rows looked at on each side of the view: a node's parent is mostly there.
+        const AROUND: usize = 1024;
         let (cursor, rendered) = (self.list.cursor(), self.list.rendered_range());
         let s = self.inner.borrow();
         let len = s.shown.len();
         let at = |i: &usize| s.shown.get(*i).is_some_and(|e| e.key == node);
         let start = rendered.start.min(len);
         let end = rendered.end.clamp(start, len);
+        let changed = s.change.map_or(start, |(place, ..)| place);
         cursor
             .map(|(_, i)| i)
             .filter(at)
             .or_else(|| (start..end).find(at))
-            .or_else(|| (0..start).rev().find(at))
-            .or_else(|| (end..len).find(at))
+            .or_else(|| s.nearest(node, start, AROUND))
+            .or_else(|| s.nearest(node, changed, len))
     }
 
     /// Rebuilds the shown nodes from the host's hierarchy at the next frame (after the
     /// hierarchy changed); the unfolded nodes stay unfolded. It asks the host about every
-    /// shown row once.
+    /// shown row once. When the cursor's node went, the row that now has its index takes the
+    /// cursor, with no scroll and without [`super::Tree::on_select`].
     pub fn reload(&self) {
         self.inner.borrow_mut().built = false;
     }
@@ -191,10 +209,7 @@ impl TreeState {
         };
         let shown = {
             let s = self.inner.borrow();
-            s.expanded.contains(&entry.key)
-                && s.shown
-                    .get(index + 1)
-                    .is_some_and(|e| e.depth > entry.depth)
+            s.expanded.contains(&entry.key) && s.has_rows_below(index)
         };
         if !entry.has_children || shown {
             return false;
@@ -275,11 +290,16 @@ impl TreeState {
     /// less than a replacement per node when the nodes are many (more than about ten at a
     /// hundred thousand rows, with a host that answers at once) or hold most of the rows.
     ///
-    /// The cursor stays on its node while that node is still shown; a cursor whose node went
-    /// moves to `parent` (for the top level, to the row now at its place), which
-    /// [`super::Tree::on_select`] hears when the tree is next drawn. The unfolded state of
-    /// rows that went and did not come back is forgotten. Rows inserted or removed above the
-    /// view leave the rows on screen in place. Returns whether what the tree shows changed.
+    /// The cursor stays on its node while that node is still shown. A cursor whose node went
+    /// moves to `parent` (for the top level, to the row that now has its index, whatever came
+    /// or went above it): that row scrolls into view, and [`super::Tree::on_select`] hears it
+    /// when the tree is next drawn. For a change that nobody asked for, first move the cursor
+    /// to a row that stays, with [`crate::ListState::set_cursor`] on [`TreeState::list`]: then
+    /// nothing scrolls and nothing is told.
+    ///
+    /// The unfolded state of rows that went and did not come back is forgotten. Rows inserted
+    /// or removed above the view leave the rows on screen in place. Returns whether rows were
+    /// replaced, the same ones again included, or the triangle of `parent` changed.
     pub fn replace_children(&self, parent: Option<RowKey>, nodes: &dyn TreeHierarchy) -> bool {
         // Where the new rows go, at what depth, whether the triangle changed, and whether to
         // ask for the children at all.
@@ -325,11 +345,17 @@ impl TreeState {
         if removed == 0 && inserted == 0 {
             return disclosure;
         }
-        let lost = cursor.filter(|(key, _)| {
-            s.shown[start..end].iter().any(|e| e.key == *key) && !rows.iter().any(|e| e.key == *key)
+        let lost = cursor.filter(|(key, was)| {
+            let held = (start..end).contains(was) && s.holds(*was, *key);
+            (held || s.shown[start..end].iter().any(|e| e.key == *key))
+                && !rows.iter().any(|e| e.key == *key)
         });
         s.forget_unfolded(start..end, &rows);
-        s.shown.splice(start..end, rows);
+        if parent.is_none() {
+            s.shown = rows;
+        } else {
+            s.shown.splice(start..end, rows);
+        }
         s.changed(start, removed, inserted);
         if let Some((_, was)) = lost {
             self.move_cursor(&mut s, if parent.is_some() { start - 1 } else { was });
@@ -371,7 +397,7 @@ impl TreeState {
                     return false;
                 };
                 let s = self.inner.borrow();
-                if s.holds(at, node) && s.end_of(at) == at + 1 {
+                if s.holds(at, node) && !s.has_rows_below(at) {
                     drop(s);
                     return self.replace_children(parent, nodes);
                 }
@@ -387,40 +413,44 @@ impl TreeState {
         };
         let mut s = self.inner.borrow_mut();
         // A host that changed the tree while it was asked (not supported): no more.
-        let end = match parent {
-            Some(node) if !s.holds(start - 1, node) => return false,
-            Some(_) => s.end_of(start - 1),
-            None => s.shown.len(),
-        };
-        // One pass over the parent's rows: the new child goes before the one now at `index`,
-        // and each child's place and their number move for it. A child that has its key
-        // already takes back what the pass moved, and nothing changes.
-        let (mut seen, mut at) = (0, end);
-        for i in start..end {
+        if parent.is_some_and(|node| !s.holds(start - 1, node)) {
+            return false;
+        }
+        // One pass over the parent's rows, which end at the first row above its children: the
+        // new child goes before the one now at `index`, or after them all, and each child's
+        // place and their number move for it. A child that has its key already takes back what
+        // the pass moved, and nothing changes.
+        let (mut seen, mut place, mut end) = (0, None, s.shown.len());
+        for i in start..s.shown.len() {
             let e = &mut s.shown[i];
-            if e.depth != depth {
+            if e.depth < depth {
+                end = i;
+                break;
+            }
+            if e.depth > depth {
                 continue;
             }
             if e.key == key {
                 let moved = s.shown[start..i].iter_mut().filter(|e| e.depth == depth);
                 for (back, e) in moved.enumerate() {
-                    e.sibling = (e.sibling.0 - usize::from(back >= index), e.sibling.1 - 1);
+                    e.sibling = (e.sibling.0 - u32::from(back >= index), e.sibling.1 - 1);
                 }
                 return false;
             }
             if seen == index {
-                at = i;
+                place = Some(i);
             }
-            e.sibling = (e.sibling.0 + usize::from(seen >= index), e.sibling.1 + 1);
+            e.sibling = (e.sibling.0 + u32::from(seen >= index), e.sibling.1 + 1);
             seen += 1;
         }
+        let at = place.unwrap_or(end);
         if parent.is_some() {
             s.shown[start - 1].has_children = true;
         }
         let rows = std::iter::once(Entry {
             key,
             depth,
-            sibling: (index.min(seen), seen + 1),
+            sibling: (narrow(index.min(seen)), narrow(seen + 1)),
             has_children,
         })
         .chain(below)
@@ -435,12 +465,17 @@ impl TreeState {
     /// rows below it, after the host removed that child; the host is asked nothing. Its
     /// siblings' places among them move in memory, and a parent left without children shows
     /// none. Whether the removed child and its shown descendants were unfolded is forgotten,
-    /// as [`TreeState::replace_children`] forgets it for rows that went. A cursor on the rows
-    /// that went moves to `parent` (for the top level, to the row now at their place), which
-    /// [`super::Tree::on_select`] hears when the tree is next drawn. When `parent` is shown
+    /// as [`TreeState::replace_children`] forgets it for rows that went. When `parent` is shown
     /// and folded, only whether it has children is read again from `nodes`, as
     /// [`TreeState::insert_child`] does; a `key` that is not shown below `parent` changes
-    /// nothing else. Returns whether what the tree shows changed.
+    /// nothing else.
+    ///
+    /// A cursor on the rows that went moves to `parent` (for the top level, to the row now at
+    /// their place), as in [`TreeState::replace_children`]: that row scrolls into view, and
+    /// [`super::Tree::on_select`] hears it when the tree is next drawn. For a change that
+    /// nobody asked for, first move the cursor to a row that stays, with
+    /// [`crate::ListState::set_cursor`]: then nothing scrolls and nothing is told. Returns
+    /// whether what the tree shows changed.
     pub fn remove_child(
         &self,
         parent: Option<RowKey>,
@@ -449,9 +484,9 @@ impl TreeState {
     ) -> bool {
         if let Some(node) = parent
             && !self.is_expanded(node)
-            && let Some(at) = self.index_of(node)
         {
-            return self.reread_disclosure(at, node, nodes);
+            let at = self.index_of(node);
+            return at.is_some_and(|at| self.reread_disclosure(at, node, nodes));
         }
         let Some(index) = self.index_of(key) else {
             return false;
@@ -468,12 +503,11 @@ impl TreeState {
         let mut s = self.inner.borrow_mut();
         let entry = s.shown[index];
         let end = s.end_of(index);
-        let (start, stop) = match parent_row {
-            Some(row) => (row + 1, s.end_of(row)),
-            None => (0, s.shown.len()),
-        };
-        for e in s.shown[start..stop]
+        // One pass over the parent's rows, which end at the first row above its children.
+        let start = parent_row.map_or(0, |row| row + 1);
+        for e in s.shown[start..]
             .iter_mut()
+            .take_while(|e| e.depth >= entry.depth)
             .filter(|e| e.depth == entry.depth)
         {
             e.sibling.1 = e.sibling.1.saturating_sub(1);
@@ -496,9 +530,11 @@ impl TreeState {
         true
     }
 
-    /// A move of the cursor by a change that the host has not heard about yet.
+    /// A move of the cursor by a change that the host has not heard about yet: the row's key,
+    /// and its index now, whatever changed since.
     pub(super) fn take_moved(&self) -> Option<(RowKey, usize)> {
-        self.inner.borrow_mut().moved.take()
+        let (key, was) = self.inner.borrow_mut().moved.take()?;
+        self.locate(key, was).map(|index| (key, index))
     }
 
     /// The shown row of `index`'s parent: the nearest row above it one level up.
@@ -533,7 +569,7 @@ impl TreeState {
                 });
                 TreeRow {
                     node: e.key,
-                    depth: e.depth,
+                    depth: e.depth as usize,
                     has_children: e.has_children,
                     expanded: s.expanded.contains(&e.key),
                     row: *row,
@@ -544,22 +580,26 @@ impl TreeState {
 
     /// The shown row of `key`, which was at `was` before the last change (an index the list
     /// stored at a frame): `was` itself when the row is still there, else `was` moved by that
-    /// change, else the row found by reading every shown key. It never reads the list's
-    /// state, which may be borrowed while this runs (the list's
+    /// change, else the row found by reading the shown keys outwards from `was`, so that
+    /// several changes that moved it by little cost little, and every key when it went. It
+    /// never reads the list's state, which may be borrowed while this runs (the list's
     /// [`crate::list::ListRows::index_of`]).
     pub(super) fn locate(&self, key: RowKey, was: usize) -> Option<usize> {
         let s = self.inner.borrow();
-        if s.holds(was, key) {
-            return Some(was);
-        }
-        let moved = match s.change {
-            Some((at, removed, inserted)) if was >= at + removed => Some(was - removed + inserted),
-            _ => None,
-        };
-        if let Some(index) = moved.filter(|i| s.holds(*i, key)) {
-            return Some(index);
-        }
-        s.shown.iter().position(|e| e.key == key)
+        let len = s.shown.len();
+        s.followed(key, was).or_else(|| s.nearest(key, was, len))
+    }
+
+    /// [`TreeState::locate`] for several rows, in their order: each where the last change left
+    /// it or a few rows from there, and the others in one pass over the shown keys, which ends
+    /// when all are found.
+    pub(super) fn locate_all(&self, rows: &[(RowKey, usize)]) -> Vec<Option<usize>> {
+        /// How far from its old place a row is looked for alone, on each side: where several
+        /// small changes before one frame leave it.
+        const NEAR: usize = 32;
+        let s = self.inner.borrow();
+        let near = |key, was| s.followed(key, was).or_else(|| s.nearest(key, was, NEAR));
+        find_rows(rows, near, s.shown.iter().map(|e| e.key))
     }
 
     /// Shown row `index`'s level, folded or unfolded state and position among its siblings.
@@ -569,9 +609,9 @@ impl TreeState {
             return RowAccessibility::default();
         };
         RowAccessibility {
-            level: Some(e.depth + 1),
+            level: Some(e.depth as usize + 1),
             expanded: e.has_children.then(|| s.expanded.contains(&e.key)),
-            position: Some((e.sibling.0 + 1, e.sibling.1)),
+            position: Some((e.sibling.0 as usize + 1, e.sibling.1 as usize)),
         }
     }
 
@@ -591,38 +631,75 @@ impl TreeState {
 
     /// The rows under `parent` (at `depth`) in order, depth first, without recursion, with
     /// the rows of its unfolded descendants. The host is asked with none of the state
-    /// borrowed, so it may read it meanwhile.
+    /// borrowed, so it may read it meanwhile. It is asked about all of a node's children at
+    /// once: those up to the first unfolded one are rows at once, and the others wait for the
+    /// rows below it. A host that gives fewer children than it said has that many.
     fn descendants_of(
         &self,
         nodes: &dyn TreeHierarchy,
         parent: Option<RowKey>,
-        depth: usize,
+        depth: u32,
     ) -> Vec<Entry> {
-        // Each level: its parent, its depth, the next child and the number of children. The
-        // rows are at least the first level's.
-        let first = nodes.children(parent);
-        let mut out = Vec::with_capacity(first);
-        let mut stack = vec![(parent, depth, 0, first)];
-        while let Some(top) = stack.last_mut() {
-            let (parent, depth, next, count) = *top;
-            if next == count {
-                stack.pop();
-                continue;
-            }
-            top.2 += 1;
-            let key = nodes.child(parent, next);
-            let has_children = nodes.has_children(key);
-            out.push(Entry {
-                key,
-                depth,
-                sibling: (next, count),
-                has_children,
-            });
-            if has_children && self.is_expanded(key) {
-                stack.push((Some(key), depth + 1, 0, nodes.children(Some(key))));
+        // The whole tree has about as many rows as before.
+        let mut out = Vec::with_capacity(parent.map_or(self.shown(), |_| 0));
+        // The children that wait, those of the deepest node last.
+        let mut waiting: Vec<std::vec::IntoIter<Entry>> = Vec::new();
+        // The node to ask about next, and its children's depth.
+        let mut next = Some((parent, depth));
+        loop {
+            if let Some((parent, depth)) = next.take() {
+                let count = nodes.children(parent);
+                let (first, siblings) = (out.len(), narrow(count));
+                out.reserve(count.min(ROOM));
+                let mut rest = Vec::new();
+                let mut given = 0;
+                nodes.each_child(parent, count, &mut |key, has_children| {
+                    if given == siblings {
+                        return;
+                    }
+                    let row = Entry {
+                        key,
+                        depth,
+                        sibling: (given, siblings),
+                        has_children,
+                    };
+                    given += 1;
+                    if next.is_none() {
+                        out.push(row);
+                        next = self.unfolded_below(&row);
+                        return;
+                    }
+                    if rest.is_empty() {
+                        let left = (siblings - given) as usize + 1;
+                        rest.reserve_exact(left.min(ROOM));
+                    }
+                    rest.push(row);
+                });
+                if given < siblings {
+                    for row in out[first..].iter_mut().chain(&mut rest) {
+                        row.sibling.1 = given;
+                    }
+                }
+                waiting.push(rest.into_iter());
+            } else if let Some(rows) = waiting.last_mut() {
+                match rows.next() {
+                    Some(row) => {
+                        out.push(row);
+                        next = self.unfolded_below(&row);
+                    }
+                    None => {
+                        waiting.pop();
+                    }
+                }
+            } else {
+                return out;
             }
         }
-        out
+    }
+
+    /// The node of `row` and its children's depth, when it is unfolded and has any.
+    fn unfolded_below(&self, row: &Entry) -> Option<(Option<RowKey>, u32)> {
+        (row.has_children && self.is_expanded(row.key)).then_some((Some(row.key), row.depth + 1))
     }
 }
 
@@ -635,6 +712,38 @@ impl Inner {
     /// Whether shown row `index` is the node of `key`.
     fn holds(&self, index: usize, key: RowKey) -> bool {
         self.shown.get(index).is_some_and(|e| e.key == key)
+    }
+
+    /// Whether shown row `index` has rows below it that are deeper: the next one is.
+    fn has_rows_below(&self, index: usize) -> bool {
+        match (self.shown.get(index), self.shown.get(index + 1)) {
+            (Some(row), Some(next)) => next.depth > row.depth,
+            _ => false,
+        }
+    }
+
+    /// Where the last change left the row of `key`, which was at `was` before it: at `was`, or
+    /// moved with the rows after the change; none when it is at neither.
+    fn followed(&self, key: RowKey, was: usize) -> Option<usize> {
+        if self.holds(was, key) {
+            return Some(was);
+        }
+        let (at, removed, inserted) = self.change?;
+        let moved = (was >= at + removed).then(|| was - removed + inserted);
+        moved.filter(|index| self.holds(*index, key))
+    }
+
+    /// The shown row of `key`, looked for outwards from `from`, a row at a time on each side,
+    /// no more than `within` rows away.
+    fn nearest(&self, key: RowKey, from: usize, within: usize) -> Option<usize> {
+        let (before, after) = self.shown.split_at(from.min(self.shown.len()));
+        (0..before.len().max(after.len()).min(within)).find_map(|step| {
+            if after.get(step).is_some_and(|e| e.key == key) {
+                return Some(before.len() + step);
+            }
+            let index = before.len().checked_sub(step + 1)?;
+            (before[index].key == key).then_some(index)
+        })
     }
 
     /// The index after the rows below shown row `index` that are deeper than it. `index`
@@ -651,7 +760,7 @@ impl Inner {
     /// rows that take their place; a node's unfolded descendants that were not shown are
     /// not known here. The new rows are read until every unfolded one is found again.
     fn forget_unfolded(&mut self, went: std::ops::Range<usize>, rows: &[Entry]) {
-        let mut gone: HashSet<RowKey> = self.shown[went]
+        let mut gone: KeySet = self.shown[went]
             .iter()
             .filter(|e| self.expanded.contains(&e.key))
             .map(|e| e.key)

@@ -72,58 +72,19 @@ impl Element for ListBody {
         let m = metrics(window, cx);
         let scale = f32::from(m.px(1.0)).max(f32::EPSILON);
         let rows = self.shared.rows.clone();
-        let focused = self.shared.focus.is_focused(window);
-        let (states, first, visible_end, mode) = {
-            let mut s = self.shared.state.0.borrow_mut();
-            s.sync(rows.as_ref());
-            s.bounds = bounds;
-            s.scale = scale;
-            let before = s.viewport;
-            s.viewport = f64::from(f32::from(bounds.size.height) / scale);
-            if self.keep_cursor && s.viewport < before {
-                s.keep_cursor(before);
-            }
-            s.settle_scroll();
-            let count = s.heights.count();
-            let (first, end) = match s.heights.at(s.scroll) {
-                Some(first) => {
-                    let bottom = s.scroll + s.viewport;
-                    let last = s.heights.at((bottom - 0.01).max(s.scroll)).unwrap_or(first);
-                    (first, last + 1)
-                }
-                None => (0, 0),
-            };
-            let rendered = first.saturating_sub(OVERSCAN)..(end + OVERSCAN).min(count);
-            let cursor = s.cursor.map(|(_, i)| i);
-            let states: Vec<RowState> = rendered
-                .clone()
-                .map(|index| {
-                    let key = rows.key(index);
-                    RowState {
-                        index,
-                        key,
-                        selected: s.selected.contains(&key),
-                        cursor: cursor == Some(index),
-                        focused,
-                    }
-                })
-                .collect();
-            s.visible = first..end;
-            s.rendered = rendered;
-            s.drawn.clear();
-            s.drawn.extend(states.iter().map(|row| row.key));
-            (states, first, end, s.mode)
-        };
+        let (first, still, states) = self.pick(bounds, scale, window);
+        let mode = self.shared.state.0.borrow().mode;
         let contents = if states.is_empty() {
             Vec::new()
         } else {
             rows.render(&states, window, cx)
         };
         let total = rows.count();
-        let width = bounds.size.width;
+        let width = AvailableSpace::Definite(bounds.size.width);
         let mut laid = Vec::with_capacity(states.len());
         let mut changed = false;
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
+            // Every row's height, then every row's place: a measured row may move those above it.
             for (row, content) in states.iter().zip(contents) {
                 let mut element = self.row(row, total, content, mode, m).into_any_element();
                 let height = match mode {
@@ -133,53 +94,33 @@ impl Element for ListBody {
                         AvailableSpace::Definite(px(s.heights.height(row.index) as f32 * scale))
                     }
                 };
-                let measured = element.layout_as_root(
-                    size(AvailableSpace::Definite(width), height),
-                    window,
-                    cx,
-                );
-                let top = {
+                let measured = element.layout_as_root(size(width, height), window, cx);
+                if let RowHeights::Measured(estimate) = mode {
                     let mut s = self.shared.state.0.borrow_mut();
-                    if let RowHeights::Measured(estimate) = mode {
-                        let css = f32::from(measured.height) / scale;
-                        // A row at the estimate (within half a device pixel, so a fractional
-                        // zoom's rounding counts as the estimate) is kept no more.
-                        let css = if (css - estimate).abs() * scale < 0.5 {
-                            s.measured.remove(&row.key);
-                            estimate
-                        } else {
-                            s.measured.insert(row.key, (css, row.index));
-                            css
-                        };
-                        let delta = s.heights.set(row.index, css);
-                        if delta != 0.0 {
-                            changed = true;
-                            // A row above the viewport keeps the rows below it in place.
-                            if row.index < first {
-                                s.scroll += delta;
-                            }
-                        }
+                    let css = f32::from(measured.height) / scale;
+                    let delta = s.measure(row.index, row.key, css, estimate);
+                    changed |= delta != 0.0;
+                    if row.index < still {
+                        s.scroll += delta;
                     }
+                }
+                laid.push(element);
+            }
+            for (row, element) in states.iter().zip(&mut laid) {
+                let top = {
+                    let s = self.shared.state.0.borrow();
                     s.heights.top(row.index) - s.scroll
                 };
                 let origin = point(bounds.origin.x, bounds.origin.y + px(top as f32 * scale));
                 element.prepaint_at(origin, window, cx);
-                laid.push(element);
             }
         });
-        {
-            let mut s = self.shared.state.0.borrow_mut();
-            let into = s.scroll - s.heights.top(first);
-            s.anchor = states
-                .iter()
-                .find(|row| row.index == first)
-                .map(|row| (row.key, first, into));
-        }
+        let top = states.iter().find(|row| row.index == first);
+        self.shared.state.0.borrow_mut().anchor = top.map(|row| (row.key, first));
         if changed {
             // Measured rows moved the ones after them: lay them out again at the next frame.
             window.request_animation_frame();
         }
-        let _ = visible_end;
         Laid {
             rows: laid,
             hitbox: window.insert_hitbox(bounds, HitboxBehavior::Normal),
@@ -209,6 +150,63 @@ impl Element for ListBody {
 }
 
 impl ListBody {
+    /// Takes the rows' changes and the viewport `bounds` into the list's state and picks the
+    /// rows of this frame: the first one in view, the one that stays in place while those above
+    /// it are measured, and the rows to lay out.
+    fn pick(
+        &self,
+        bounds: Bounds<Pixels>,
+        scale: f32,
+        window: &Window,
+    ) -> (usize, usize, Vec<RowState>) {
+        let rows = &self.shared.rows;
+        let focused = self.shared.focus.is_focused(window);
+        let mut s = self.shared.state.0.borrow_mut();
+        let held = s.sync(rows.as_ref());
+        s.bounds = bounds;
+        s.scale = scale;
+        let before = s.viewport;
+        s.viewport = f64::from(f32::from(bounds.size.height) / scale);
+        if self.keep_cursor && s.viewport < before {
+            s.keep_cursor(before);
+        }
+        let placed = s.settle_scroll();
+        let count = s.heights.count();
+        let (first, end) = match s.heights.at(s.scroll) {
+            Some(first) => {
+                let bottom = s.scroll + s.viewport;
+                let last = s.heights.at((bottom - 0.01).max(s.scroll)).unwrap_or(first);
+                (first, last + 1)
+            }
+            None => (0, 0),
+        };
+        // The one a scroll placed, or the one that held the view through a change.
+        let still = placed
+            .or(held)
+            .filter(|row| (first..=end).contains(row))
+            .unwrap_or(first);
+        let rendered = first.saturating_sub(OVERSCAN)..(end + OVERSCAN).min(count);
+        let cursor = s.cursor.map(|(_, i)| i);
+        let states: Vec<RowState> = rendered
+            .clone()
+            .map(|index| {
+                let key = rows.key(index);
+                RowState {
+                    index,
+                    key,
+                    selected: s.selected.contains(&key),
+                    cursor: cursor == Some(index),
+                    focused,
+                }
+            })
+            .collect();
+        s.visible = first..end;
+        s.rendered = rendered;
+        s.drawn.clear();
+        s.drawn.extend(states.iter().map(|row| row.key));
+        (first, still, states)
+    }
+
     /// The row's element around the provider's content: its id from its key, its role, name,
     /// description, selected state and place, and its height unless it is measured.
     fn row(
