@@ -16,10 +16,10 @@ mod setup;
 
 use board::{Kind, Model, Zone, refusal_text};
 use geppui::{
-    AnchorHandle, GeppuiAssets, Metrics, Rect, Segment, TextField, Transition, anchor_probe,
-    button, dialog, icon_button, menu_item,
+    AnchorHandle, Dialog, GeppuiAssets, Metrics, Rect, Segment, TextField, Transition,
+    anchor_probe, button, dialog, icon_button, menu_item,
     motion::{self, duration},
-    popover, scroll_area, segmented, spaced_text,
+    popover, scroll_area, segmented, select, spaced_text,
 };
 use geppui_board_view::board::{Direction, Gesture, Widget};
 use geppui_board_view::{
@@ -39,6 +39,8 @@ use gpui::{
 struct Demo {
     open: bool,
     dialog: bool,
+    /// What the select in the dialog says.
+    hour: SharedString,
     anchor: AnchorHandle,
     slide: Transition,
     /// The segmented control's selection.
@@ -304,7 +306,6 @@ impl Render for Demo {
             window.request_animation_frame();
         }
         let view = cx.entity().downgrade();
-        let view2 = view.clone();
         let controls = div()
             .absolute()
             .left_0()
@@ -460,7 +461,7 @@ impl Render for Demo {
         });
         let mut cards = Cards {
             m,
-            t: t.clone(),
+            t,
             model: &self.model,
             ids: self.view.ids().clone(),
             host: view.clone(),
@@ -588,14 +589,17 @@ impl Render for Demo {
                 let ctrl = k.modifiers.control || k.modifiers.platform;
                 match (k.key.as_str(), ctrl, k.modifiers.shift) {
                     ("tab", false, shift) => {
+                        // With the dialog open they stay in it.
                         if shift {
-                            window.focus_prev(cx);
+                            geppui::layers::focus_previous(window, cx);
                         } else {
-                            window.focus_next(cx);
+                            geppui::layers::focus_next(window, cx);
                         }
                     }
                     ("z", true, false) => this.history(false, cx),
                     ("y", true, _) | ("z", true, true) => this.history(true, cx),
+                    // The innermost of the menu and the dialog first, then the board's gesture.
+                    ("escape", _, _) if geppui::layers::escape(window, cx) => {}
                     ("escape", _, _) => {
                         let (now, reduced) =
                             (geppui::now(cx), geppui::appearance(cx).reduced_motion);
@@ -664,18 +668,32 @@ impl Render for Demo {
                         ),
                 )
             })
-            .when(self.dialog, |el| {
-                el.child(dialog("demo-dialog", "Diálogo").on_dismiss(move |_, cx| {
-                    let _ = view2.update(cx, |this, cx| {
-                        this.dialog = false;
-                        cx.notify();
-                    });
-                }))
-            })
+            .when(self.dialog, |el| el.child(self.demo_dialog(cx)))
     }
 }
 
 impl Demo {
+    /// The dialog, with a select whose open list is taller than it: an option past the edge of the
+    /// dialog can be pressed as the others.
+    fn demo_dialog(&self, cx: &Context<Self>) -> Dialog {
+        let (leaves, chooses) = (cx.weak_entity(), cx.weak_entity());
+        let hours = (0..12).map(|at| (at.to_string().into(), format!("{at}:00").into()));
+        let hour = select("demo-hour", hours.collect(), self.hour.clone());
+        let hour = hour.on_change(move |hour, _, cx| {
+            let _ = chooses.update(cx, |this, cx| {
+                this.hour = hour.clone();
+                cx.notify();
+            });
+        });
+        let ask = dialog("demo-dialog", "Diálogo").on_dismiss(move |_, cx| {
+            let _ = leaves.update(cx, |this, cx| {
+                this.dialog = false;
+                cx.notify();
+            });
+        });
+        ask.child(hour)
+    }
+
     fn board_release(&mut self, e: &MouseUpEvent, cx: &mut Context<Self>) {
         if self.view.drag.is_none() {
             return;
@@ -791,6 +809,7 @@ fn main() {
                         Demo {
                             open: false,
                             dialog: false,
+                            hour: "9".into(),
                             anchor: AnchorHandle::default(),
                             slide: Transition::new(0.0),
                             view_mode: 0,

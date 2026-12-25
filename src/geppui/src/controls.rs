@@ -8,11 +8,14 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, App, ElementId, FocusHandle, Hsla, InteractiveElement, IntoElement, MouseButton,
     ParentElement, RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, anchored,
-    deferred, div, point, prelude::FluentBuilder, px,
+    div, point, prelude::FluentBuilder, px,
 };
 
 use crate::keymap::controls::select as select_keys;
-use crate::{Accessible, AnchorHandle, AutomationId, anchor_probe, css_weight, icon, metrics};
+use crate::layers::panel;
+use crate::{
+    Accessible, AnchorHandle, AutomationId, Band, anchor_probe, css_weight, icon, layer, metrics,
+};
 
 type Toggle = Rc<dyn Fn(&bool, &mut Window, &mut App)>;
 type Pick = Rc<dyn Fn(&SharedString, &mut Window, &mut App)>;
@@ -377,31 +380,41 @@ impl RenderOnce for Select {
                     })
                     .child(label.clone())
             });
-            let dismiss = state.clone();
-            deferred(
+            let (dismiss, escape) = (state.clone(), state.clone());
+            let id = SharedString::from(format!("{}::list", self.id));
+            layer(
+                id.clone(),
+                Band::LIST,
                 anchored().position(point(left, top)).child(
-                    div()
-                        .id(ElementId::Name(format!("{}::list", self.id).into()))
-                        .occlude()
-                        .w(width)
-                        .p(m.px(4.0))
-                        .rounded(m.px(8.0))
-                        .border(m.border(1.0))
-                        .border_color(t.border)
-                        .bg(t.elevated)
-                        .shadow(vec![m.shadow(t.shadow_popover)])
-                        .text_color(t.text)
-                        .font_family(crate::fonts(cx).ui.name.clone())
-                        .on_mouse_down_out(move |_, _, cx| {
-                            dismiss.update(cx, |s, cx| {
-                                s.open = false;
-                                cx.notify();
-                            })
+                    panel(
+                        div()
+                            .id(ElementId::Name(id))
+                            .occlude()
+                            .w(width)
+                            .p(m.px(4.0))
+                            .rounded(m.px(8.0))
+                            .border(m.border(1.0))
+                            .border_color(t.border)
+                            .bg(t.elevated)
+                            .shadow(vec![m.shadow(t.shadow_popover)])
+                            .text_color(t.text)
+                            .font_family(crate::fonts(cx).ui.name.clone())
+                            .children(items),
+                    )
+                    .on_press_outside(move |_, cx| {
+                        dismiss.update(cx, |s, cx| {
+                            s.open = false;
+                            cx.notify();
                         })
-                        .children(items),
+                    }),
                 ),
             )
-            .with_priority(3)
+            .on_escape(move |_, cx| {
+                escape.update(cx, |s, cx| {
+                    s.open = false;
+                    cx.notify();
+                })
+            })
             .into_any_element()
         });
         div()

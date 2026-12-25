@@ -28,11 +28,13 @@ pub mod icon;
 pub mod input_frame;
 pub mod keymap;
 mod labels;
+pub mod layers;
 pub mod list;
 pub mod message_bar;
 pub mod metrics;
 pub mod motion;
 pub mod outline;
+mod per_window;
 mod placed_line;
 pub mod popover;
 pub mod pressable;
@@ -69,6 +71,7 @@ pub use icon::{Icon, icon};
 pub use input_frame::{InputFrame, input_frame};
 pub use keymap::{Binding, Keymap, KeymapError};
 pub use labels::{Labels, labels};
+pub use layers::{Band, Layer, layer};
 pub use list::{
     List, ListRows, ListState, RowAccessibility, RowHeights, RowKey, RowState, ScrollTo,
     SelectionMode, list,

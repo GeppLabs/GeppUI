@@ -21,6 +21,7 @@ The crates depend one way:
 - No fixed user-facing text. Labels come from the caller, through `geppui::Labels` or an argument, with English defaults.
 - Colours and fonts come from the appearance (`Appearance`, `Theme`, `Fonts`); never a fixed font name or a colour outside the theme. A component draws with its defaults when the host installed nothing; it never panics.
 - Element ids derive from the id the caller passes. Focus handles come from the window's registry (`focus::Registry`). Keys are actions in `geppui::keymap`, never a key if-chain inside a component.
+- What a component draws above the window's content goes in a `layers::layer`, at the height of its band. Nothing outside `layers` gives an element a paint priority.
 - Test hooks compile only with the `test-support` or `automation` feature.
 - No `unsafe` and no FFI. Every public item is documented.
 - All of a library's code lies in its own folder: no build script, no macro crate, no `path` attribute and no `include!`; `include_str!` and `include_bytes!` take one literal path inside the folder. Outside comments and literals the code is ASCII.
@@ -59,7 +60,7 @@ Record passed, failed, blocked and unexecuted checks separately. CI (`.github/wo
 
 ## GeppIO
 
-GeppIO builds these libraries from a sibling folder, `../GeppUI`. It records the GeppUI commit it uses in a tracked file and runs the libraries' rules on that commit with its own repository checks: the crate directions, no product names, no fixed user-facing text, no `unsafe`, all of a library's code in its own folder, the size allowances. A change here reaches GeppIO only when GeppIO records the new commit.
+GeppIO builds these libraries from a sibling folder, `../GeppUI`. It records the GeppUI commit it uses in a tracked file and runs the libraries' rules on that commit with its own repository checks: the crate directions, no product names, no fixed user-facing text, no `unsafe`, no paint priority outside `geppui::layers`, all of a library's code in its own folder, the size allowances. A change here reaches GeppIO only when GeppIO records the new commit.
 
 ## Delivery and Git
 

@@ -149,7 +149,8 @@ fn painted(window: &Window, index: usize) {
     });
 }
 
-/// The elements with an automation id that the window's last frame drew, in paint order.
+/// The elements with an automation id that the window's last frame drew, in the order in which
+/// it placed them. That is the order of painting but for what is in layers.
 /// An id that appears twice is a duplicate on screen.
 pub fn elements(window: &Window) -> Vec<Shown> {
     let window = window.window_handle().window_id();

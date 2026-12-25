@@ -3,8 +3,9 @@ use gpui::{
     Context, IntoElement, ParentElement, Render, SharedString, TestAppContext, Window, div,
 };
 
-use super::{Registries, Registry, handle, ids};
+use super::{Registry, WindowFocus, handle, ids};
 use crate::button;
+use crate::per_window::installed;
 use crate::testing::ViewTest;
 
 struct Menu {
@@ -72,10 +73,7 @@ fn each_window_has_its_own_registry(cx: &mut TestAppContext) {
     let held = second.cx().update(|window, _| Registry::of(window));
     assert_eq!(second.cx().update(|_, cx| held.handle(&id, cx)), b);
     let windows = |cx: &mut TestAppContext| {
-        cx.read(|cx| {
-            cx.try_global::<Registries>()
-                .map_or(0, |registry| registry.windows.borrow().len())
-        })
+        cx.read(|cx| installed::<WindowFocus>(cx).map_or(0, |all| all.borrow().len()))
     };
     assert_eq!(windows(cx), 2);
     second.cx().update(|window, _| window.remove_window());

@@ -207,12 +207,17 @@ impl<V: 'static> ViewTest<V> {
     }
 
     /// Every element with an automation id that the last frame drew, with its bounds, role,
-    /// name and states, in paint order; a duplicate id appears twice
-    /// ([`crate::automation::elements`]).
+    /// name and states, in the order of [`crate::automation::elements`]; a duplicate id appears
+    /// twice.
     #[cfg(any(test, feature = "automation"))]
     pub fn elements(&mut self) -> Vec<crate::automation::Shown> {
         self.cx
             .update(|window, _| crate::automation::elements(window))
+    }
+
+    /// The open layers ([`crate::layers`]), from back to front, each with its id and band.
+    pub fn layers(&mut self) -> Vec<(SharedString, crate::Band)> {
+        self.cx.update(|window, cx| crate::layers::open(window, cx))
     }
 
     /// The registered GeppUI control that holds focus ([`crate::focus::focused`]).

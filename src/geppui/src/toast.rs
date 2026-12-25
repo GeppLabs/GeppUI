@@ -5,10 +5,10 @@
 //! decides the lifetime (3.2s is typical).
 use gpui::{
     App, FontWeight, IntoElement, ParentElement, RenderOnce, SharedString, Styled, TextRun, Window,
-    deferred, div, rgba,
+    div, rgba,
 };
 
-use crate::{Announce, AutomationId, Shadow, metrics};
+use crate::{Announce, AutomationId, Band, Shadow, layer, metrics};
 
 #[cfg(test)]
 mod tests;
@@ -77,7 +77,9 @@ impl RenderOnce for Toast {
         ) + f32::from(m.px(32.0))
             + 2.0 * f32::from(m.border(1.0));
         let width = natural.ceil().min(max_width);
-        deferred(
+        layer(
+            self.id.clone(),
+            Band::NOTICE,
             div()
                 .absolute()
                 .left_0()
@@ -88,7 +90,7 @@ impl RenderOnce for Toast {
                 .child(
                     self.announce.show(
                         div()
-                            .automation_id(self.id.clone())
+                            .automation_id(self.id)
                             .w(gpui::px(width))
                             .px(m.px(16.0))
                             .py(m.px(10.0))
@@ -105,8 +107,5 @@ impl RenderOnce for Toast {
                     ),
                 ),
         )
-        // Lowest deferred layer: above the regular content (`z-index: 90`) but under dialogs
-        // (2), popovers (1) and select lists, which sit above everything else.
-        .with_priority(0)
     }
 }

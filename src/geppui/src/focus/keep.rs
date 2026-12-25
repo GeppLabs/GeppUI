@@ -7,7 +7,8 @@
 //! focus meanwhile.
 use gpui::{App, AppContext, Context, FocusHandle, Subscription, Window};
 
-use super::registries;
+use super::WindowFocus;
+use crate::per_window::per_window;
 
 #[cfg(test)]
 mod tests;
@@ -107,14 +108,13 @@ impl Keeper {
 /// rendered again gives nothing back.
 pub fn keep(home: &FocusHandle, window: &mut Window, cx: &mut App) {
     let id = window.window_handle().window_id();
-    let kept = registries(cx)
-        .windows
+    let kept = per_window::<WindowFocus>(cx)
         .borrow()
         .get(&id)
         .and_then(|focus| focus.keeper.clone());
     let keeper = kept.unwrap_or_else(|| {
         let keeper = cx.new(|cx| Keeper::new(home.clone(), window, cx));
-        let mut windows = registries(cx).windows.borrow_mut();
+        let mut windows = per_window::<WindowFocus>(cx).borrow_mut();
         windows.entry(id).or_default().keeper = Some(keeper.clone());
         keeper
     });

@@ -14,14 +14,15 @@ use std::{cell::Cell, rc::Rc};
 
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, FocusHandle, InteractiveElement, IntoElement,
-    MouseDownEvent, ParentElement, Pixels, Point, RenderOnce, SharedString,
-    StatefulInteractiveElement, Styled, Window, anchored, canvas, deferred, div, point,
-    prelude::FluentBuilder, px,
+    ParentElement, Pixels, Point, RenderOnce, SharedString, StatefulInteractiveElement, Styled,
+    Window, anchored, canvas, div, point, prelude::FluentBuilder, px,
 };
 
 use crate::keymap::controls::popover as popover_keys;
+use crate::layers::panel;
 use crate::{
-    AnchorHandle, appearance, css_weight, icon, icon_button, metrics, motion, scroll_area,
+    AnchorHandle, Band, appearance, css_weight, icon, icon_button, layer, metrics, motion,
+    scroll_area,
 };
 
 /// Where a popover opens.
@@ -88,12 +89,16 @@ impl Popover {
         self.padding = (y, x);
         self
     }
-    /// Called on a pointer press outside the popover (light dismiss).
+    /// Called on a pointer press outside the popover (light dismiss), and by
+    /// [`layers::escape`](crate::layers::escape) in the place of [`Popover::on_escape`] when the
+    /// popover has none.
     pub fn on_dismiss(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_dismiss = Some(Rc::new(handler));
         self
     }
-    /// Called on Escape while focus is inside the popover.
+    /// Called on Escape while focus is inside the popover, and by
+    /// [`layers::escape`](crate::layers::escape), wherever the focus is, when the popover is the
+    /// innermost open layer that hears Escape.
     pub fn on_escape(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_escape = Some(Rc::new(handler));
         self
@@ -318,70 +323,75 @@ impl RenderOnce for Popover {
                 .clone()
         });
         let scroller_id = format!("{}-scroller", self.id);
-        deferred(
+        let closes = self.on_escape.or(self.on_dismiss);
+        layer(
+            self.id.clone(),
+            Band::MENU,
             anchored().position(point(px(left), px(top + lift))).child(
-                // A panel that scrolls its own content is named but not recorded on screen: a
-                // bounds probe inside it would scroll with the content.
-                crate::automation::name_only(div().id(self.id.clone()), &self.id)
-                    .when(contained || scroll.is_some(), |el| {
-                        el.children(crate::automation::bounds_probe(self.id.clone()))
-                    })
-                    .occlude()
-                    .relative()
-                    .w(px(width))
-                    .max_h(px(available))
-                    .when(self.fixed_height, |el| el.h(px(available)))
-                    .when(contained, |el| el.flex().flex_col().overflow_hidden())
-                    .when(!contained && scroll.is_none(), |el| el.overflow_y_scroll())
-                    .when(scroll.is_some(), |el| el.overflow_hidden())
-                    .key_context(popover_keys::CONTEXT)
-                    .on_action(move |_: &popover_keys::Dismiss, window, cx| match &escape {
-                        Some(h) => h(window, cx),
-                        None => cx.propagate(),
-                    })
-                    .on_action(to_item::<popover_keys::NextItem>(&items, |at, n| {
-                        at.map_or(0, |i| (i + 1) % n)
-                    }))
-                    .on_action(to_item::<popover_keys::PreviousItem>(&items, |at, n| {
-                        at.map_or(n - 1, |i| (i + n - 1) % n)
-                    }))
-                    .on_action(to_item::<popover_keys::FirstItem>(&items, |_, _| 0))
-                    .on_action(to_item::<popover_keys::LastItem>(&items, |_, n| n - 1))
-                    .when(contained, |el| {
-                        el.child(probe_canvas(0.0))
-                            .py(m.px(self.padding.0))
-                            .px(m.px(self.padding.1))
-                    })
-                    .rounded(m.px(self.radius))
-                    .border(m.border(1.0))
-                    .border_color(t.border)
-                    .bg(t.elevated)
-                    .shadow(vec![m.shadow(t.shadow_popover)])
-                    .text_size(m.px(13.0))
-                    .line_height(m.px(17.0))
-                    .text_color(t.text)
-                    .font_family(crate::fonts(cx).ui.name.clone())
-                    .opacity(progress)
-                    .when_some(dismiss, |el, handler| {
-                        el.on_mouse_down_out(move |_: &MouseDownEvent, window, cx| {
-                            handler(window, cx)
+                panel(
+                    // A panel that scrolls its own content is named but not recorded on screen: a
+                    // bounds probe inside it would scroll with the content.
+                    crate::automation::name_only(div().id(self.id.clone()), &self.id)
+                        .when(contained || scroll.is_some(), |el| {
+                            el.children(crate::automation::bounds_probe(self.id.clone()))
                         })
-                    })
-                    .children(children)
-                    .when_some(inner, |el, inner| match scroll {
-                        Some(handle) => el.child(
-                            scroll_area(scroller_id, &handle)
-                                .gutter(11.0, 5.0)
-                                .arrows(true)
-                                .auto_gutter()
-                                .max_height(px((available - 2.0 * border).max(0.0)))
-                                .child(inner),
-                        ),
-                        None => el.child(inner),
-                    }),
+                        .occlude()
+                        .relative()
+                        .w(px(width))
+                        .max_h(px(available))
+                        .when(self.fixed_height, |el| el.h(px(available)))
+                        .when(contained, |el| el.flex().flex_col().overflow_hidden())
+                        .when(!contained && scroll.is_none(), |el| el.overflow_y_scroll())
+                        .when(scroll.is_some(), |el| el.overflow_hidden())
+                        .key_context(popover_keys::CONTEXT)
+                        .on_action(move |_: &popover_keys::Dismiss, window, cx| match &escape {
+                            Some(h) => h(window, cx),
+                            None => cx.propagate(),
+                        })
+                        .on_action(to_item::<popover_keys::NextItem>(&items, |at, n| {
+                            at.map_or(0, |i| (i + 1) % n)
+                        }))
+                        .on_action(to_item::<popover_keys::PreviousItem>(&items, |at, n| {
+                            at.map_or(n - 1, |i| (i + n - 1) % n)
+                        }))
+                        .on_action(to_item::<popover_keys::FirstItem>(&items, |_, _| 0))
+                        .on_action(to_item::<popover_keys::LastItem>(&items, |_, n| n - 1))
+                        .when(contained, |el| {
+                            el.child(probe_canvas(0.0))
+                                .py(m.px(self.padding.0))
+                                .px(m.px(self.padding.1))
+                        })
+                        .rounded(m.px(self.radius))
+                        .border(m.border(1.0))
+                        .border_color(t.border)
+                        .bg(t.elevated)
+                        .shadow(vec![m.shadow(t.shadow_popover)])
+                        .text_size(m.px(13.0))
+                        .line_height(m.px(17.0))
+                        .text_color(t.text)
+                        .font_family(crate::fonts(cx).ui.name.clone())
+                        .opacity(progress)
+                        .children(children)
+                        .when_some(inner, |el, inner| match scroll {
+                            Some(handle) => el.child(
+                                scroll_area(scroller_id, &handle)
+                                    .gutter(11.0, 5.0)
+                                    .arrows(true)
+                                    .auto_gutter()
+                                    .max_height(px((available - 2.0 * border).max(0.0)))
+                                    .child(inner),
+                            ),
+                            None => el.child(inner),
+                        }),
+                )
+                .when_some(dismiss, |panel, handler| {
+                    panel.on_press_outside(move |window, cx| handler(window, cx))
+                }),
             ),
         )
-        .with_priority(1)
+        .when_some(closes, |layer, close| {
+            layer.on_escape(move |window, cx| close(window, cx))
+        })
     }
 }
 

@@ -2,6 +2,20 @@
 
 One entry per delivered version. The workspace version in `Cargo.toml` equals the first heading below.
 
+## 0.1.6
+
+- What a program draws above its window's content goes in a layer now: `layer(id, band, child)`, with the child laid out as if the layer were not there. Each window has one stack of them, `layers`. Which is above which comes from the `Band`: `NOTICE` (a toast), then `MENU` (popovers and menus), `DIALOG` (dialogs and the message under a field) and `LIST` (the open list of a control). In one band the layer that opened later is above; before, of two components of one kind it was the one that comes later in the window's tree. `Band::new` makes a band of the program's own, between these or above them; the heights from 200 are reserved.
+- **A program that gives its own `deferred` elements a priority must put them in a layer.** The components no longer use the numbers 0 to 3: an element with a small number is under all of them, and so is a plain `deferred`, whose number is 0.
+- A layer that stands in another one belongs to it and goes with it. Whatever its band, it is above that one and above all that is open in the same layer of the window, and below the window's next layer.
+- The id of a popover, a dialog and a toast names its layer too. Two of different kinds in one element need two ids: with one, the window is drawn again without end.
+- **For Tab and Shift+Tab a program calls `layers::focus_next` and `layers::focus_previous`** in the place of the window's own. With an exclusive layer open (`Layer::exclusive`; a dialog is one) they go round the controls in it and in the layers opened in it. With none they do what the window does. A component that uses Tab itself, as the code editor and its find box do, goes on doing so.
+- For Escape it calls `layers::escape`, which runs what the innermost open layer that hears Escape does then, and says whether there was one. A popover answers with its `on_escape`, or with its `on_dismiss` when it has none, a dialog with its `on_dismiss`, and a select closes its list. An exclusive layer without a handler hears it too: the answer is `true` although nothing closes. A component that hears Escape itself goes on doing so.
+- `layers::panel` marks the part of a layer that a press can be outside of, and `Panel::on_press_outside` says what such a press does. A press in the panel of a layer opened in this one is not outside.
+- A dialog that opens behind another exclusive layer leaves the focus where it is, and takes it when it is drawn with none above it.
+- The framework draws ten layers in one another. One that stands in more of them is drawn where it stands.
+- `ViewTest::layers` (feature `test-support`) gives the open layers from back to front.
+- **What a person sees:** a popover opened in a dialog is above the dialog; before, it was painted under it. An open list or a field's message in a dialog is under a dialog that opens later; before, it was painted over it. A press in a list or a popover past the edge of the dialog or popover it was opened in no longer closes that one, and the option pressed there is chosen. What is painted above has the press; before, an open list in a popover or a dialog took it from another layer painted over it. In a program that calls `layers::focus_next`, Tab pressed while the focus is behind an open dialog goes into it, unless the component that has the focus uses Tab itself.
+
 ## 0.1.5
 
 - The UI framework these libraries draw with is its published version 0.3.0, which has a repository of its own now. Before, it was a commit of the repository it used to be part of. `Cargo.toml` takes it from the crates.io registry at exactly that version, like every other dependency, and nothing comes from a git repository any more. A program that uses these libraries takes the same version.

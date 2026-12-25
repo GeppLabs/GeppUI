@@ -7,10 +7,10 @@
 //! empty required field is [`crate::Labels::value_missing`].
 use gpui::{
     AnyElement, App, IntoElement, ParentElement, PathBuilder, RenderOnce, SharedString, Styled,
-    Window, canvas, deferred, div, point, px,
+    Window, canvas, div, point, px,
 };
 
-use crate::{css_weight, metrics};
+use crate::{Band, css_weight, layer, metrics};
 
 /// How long the bubble stays (`max(5 s, 50 ms per character)`).
 pub fn validation_duration_ms(message: &str) -> f64 {
@@ -107,7 +107,9 @@ impl RenderOnce for ValidationBubble {
                 .h(m.px(6.0)),
             )
             .into_any_element();
-        deferred(bubble).with_priority(2)
+        // The caller gives no id. Two bubbles with the same element ids around them, as two of one
+        // field, share one entry of the stack: they are at one height, in the order of the tree.
+        layer("validation-bubble", Band::DIALOG, bubble)
     }
 }
 

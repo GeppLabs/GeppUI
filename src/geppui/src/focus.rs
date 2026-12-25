@@ -16,13 +16,13 @@
 //! closed window go with it.
 //!
 //! [`keep()`] keeps the keyboard in a window whose focused element leaves the screen.
-use std::cell::RefCell;
 use std::collections::HashMap;
 
 use gpui::{
-    AnyWindowHandle, App, Entity, FocusHandle, Global, SharedString, WeakFocusHandle, Window,
-    WindowId,
+    AnyWindowHandle, App, Entity, FocusHandle, SharedString, WeakFocusHandle, Window, WindowId,
 };
+
+use crate::per_window::{installed, per_window};
 
 mod keep;
 
@@ -44,6 +44,7 @@ impl Entry {
     }
 }
 
+/// The registry of one window.
 #[derive(Default)]
 struct WindowFocus {
     entries: HashMap<SharedString, Entry>,
@@ -51,29 +52,6 @@ struct WindowFocus {
     sweep_due: bool,
     /// What keeps the window's keyboard ([`keep()`]).
     keeper: Option<Entity<keep::Keeper>>,
-}
-
-/// Every window's registry. It lives on the UI thread, which draws every window; the
-/// cell lets a lookup mark its entry without a mutable borrow of the application.
-#[derive(Default)]
-struct Registries {
-    windows: RefCell<HashMap<WindowId, WindowFocus>>,
-}
-
-impl Global for Registries {}
-
-/// The registries, installed on first use together with the forgetting of closed windows.
-fn registries(cx: &mut App) -> &Registries {
-    if !cx.has_global::<Registries>() {
-        cx.set_global(Registries::default());
-        cx.on_window_closed(|cx, closed| {
-            if let Some(registries) = cx.try_global::<Registries>() {
-                registries.windows.borrow_mut().remove(&closed);
-            }
-        })
-        .detach();
-    }
-    cx.global::<Registries>()
 }
 
 /// One window's registry, held by value (it is `Copy`): for code that draws or handles
@@ -133,8 +111,7 @@ pub fn control(
 
 /// The id of the registered control that holds `window`'s focus.
 pub fn focused(window: &Window, cx: &App) -> Option<SharedString> {
-    let registries = cx.try_global::<Registries>()?;
-    let windows = registries.windows.borrow();
+    let windows = installed::<WindowFocus>(cx)?.borrow();
     windows
         .get(&window.window_handle().window_id())?
         .entries
@@ -147,7 +124,7 @@ pub fn focused(window: &Window, cx: &App) -> Option<SharedString> {
 /// scheduled for that window.
 fn lookup(key: WindowId, id: SharedString, cx: &mut App) -> (FocusHandle, bool) {
     let (found, schedule) = {
-        let mut windows = registries(cx).windows.borrow_mut();
+        let mut windows = per_window::<WindowFocus>(cx).borrow_mut();
         let focus = windows.entry(key).or_default();
         let found = focus.entries.get_mut(&id).and_then(|entry| {
             let handle = entry.live()?;
@@ -164,7 +141,7 @@ fn lookup(key: WindowId, id: SharedString, cx: &mut App) -> (FocusHandle, bool) 
             weak: handle.downgrade(),
             asked: true,
         };
-        if let Some(focus) = registries(cx).windows.borrow_mut().get_mut(&key) {
+        if let Some(focus) = per_window::<WindowFocus>(cx).borrow_mut().get_mut(&key) {
             focus.entries.insert(id, entry);
         }
         handle
@@ -176,10 +153,10 @@ fn lookup(key: WindowId, id: SharedString, cx: &mut App) -> (FocusHandle, bool) 
 /// not hold the focus and that nobody asked for since the previous sweep; an entry whose
 /// handle nobody else holds then goes.
 fn sweep(window: &mut Window, cx: &mut App) {
-    let Some(registries) = cx.try_global::<Registries>() else {
+    let Some(windows) = installed::<WindowFocus>(cx) else {
         return;
     };
-    let mut windows = registries.windows.borrow_mut();
+    let mut windows = windows.borrow_mut();
     let Some(focus) = windows.get_mut(&window.window_handle().window_id()) else {
         return;
     };
@@ -201,10 +178,10 @@ fn sweep(window: &mut Window, cx: &mut App) {
 /// The ids registered in `window`, sorted (tests).
 #[cfg(test)]
 pub(crate) fn ids(window: &Window, cx: &App) -> Vec<SharedString> {
-    let Some(registries) = cx.try_global::<Registries>() else {
+    let Some(windows) = installed::<WindowFocus>(cx) else {
         return Vec::new();
     };
-    let windows = registries.windows.borrow();
+    let windows = windows.borrow();
     let mut ids: Vec<SharedString> = windows
         .get(&window.window_handle().window_id())
         .map(|focus| focus.entries.keys().cloned().collect())
