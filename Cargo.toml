@@ -10,11 +10,11 @@ members = [
 exclude = ["examples/geppui-consumer"]
 
 [workspace.package]
-version = "0.1.6"
+version = "0.1.7"
 edition = "2024"
 license = "Apache-2.0"
 publish = false
-rust-version = "1.100"
+rust-version = "1.101"
 repository = "https://github.com/GeppLabs/GeppUI"
 
 # Every direct dependency is individually approved by the owner (AGENTS.md, "Dependencies").

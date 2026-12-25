@@ -2,6 +2,12 @@
 
 One entry per delivered version. The workspace version in `Cargo.toml` equals the first heading below.
 
+## 0.1.7
+
+- The libraries and a program that uses them need Rust 1.101 or newer now; before, 1.100. This repository is built with 1.101.0.
+- No component changes, nor how one is called.
+- `AGENTS.md` has the rule for the versions to come: this repository takes each new stable version of Rust in a delivery of its own.
+
 ## 0.1.6
 
 - What a program draws above its window's content goes in a layer now: `layer(id, band, child)`, with the child laid out as if the layer were not there. Each window has one stack of them, `layers`. Which is above which comes from the `Band`: `NOTICE` (a toast), then `MENU` (popovers and menus), `DIALOG` (dialogs and the message under a field) and `LIST` (the open list of a control). In one band the layer that opened later is above; before, of two components of one kind it was the one that comes later in the window's tree. `Band::new` makes a band of the program's own, between these or above them; the heights from 200 are reserved.
