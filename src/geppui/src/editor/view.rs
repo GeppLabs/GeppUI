@@ -52,12 +52,14 @@ use super::state::{
 use super::style::{EditorColors, EditorStyle};
 use super::syntax::{Language, Token, TokenKind};
 use super::words;
+use crate::placed_line::PlacedLine;
 use crate::scroll::{bars_needed, thumb_geometry};
 use crate::scrollbar;
 
 mod find_widget;
 mod ids;
 mod keys;
+mod places;
 use crate::{Accessible, AutomationId, Metrics, appearance, metrics};
 use find_widget::FindState;
 
@@ -153,7 +155,7 @@ struct FoldClick {
     chevron: bool,
 }
 
-/// A displayed substitute: a tab as spaces, a control character as its picture.
+/// A displayed substitute: a tab as spaces, a character that is not drawn as its picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Substitute {
     /// Byte in the row's window of the line.
@@ -178,16 +180,10 @@ fn display_text(line: &str, window: Range<usize>, tab: usize) -> (String, Vec<Su
                 shown: width,
             });
             out.extend(std::iter::repeat_n(' ', width));
-        } else if (c as u32) < 0x20 || c == '\u{7f}' {
-            // Control Pictures: U+2400 + code, and U+2421 for DEL.
-            let picture = if c == '\u{7f}' {
-                '\u{2421}'
-            } else {
-                char::from_u32(0x2400 + c as u32).unwrap_or('?')
-            };
+        } else if let Some(picture) = words::picture(c) {
             substitutes.push(Substitute {
                 at,
-                source: 1,
+                source: c.len_utf8(),
                 shown: picture.len_utf8(),
             });
             out.push(picture);
@@ -313,7 +309,7 @@ struct Row {
     /// X of the window start from the text origin.
     x0: Pixels,
     substitutes: Vec<Substitute>,
-    shaped: ShapedLine,
+    shaped: PlacedLine,
     number: Option<ShapedLine>,
 }
 
@@ -1064,31 +1060,6 @@ impl CodeEditor {
         self.column = Some(next);
     }
 
-    /// The offset under a window position (clamped to the text).
-    fn offset_at(&self, doc: &Document, frame: &Frame, position: Point<Pixels>) -> usize {
-        let b = doc.buffer();
-        if position.y < frame.origin.y {
-            return 0;
-        }
-        let Some(line) = frame.line_at(position.y, b.line_count()) else {
-            return b.len();
-        };
-        let x = position.x - frame.origin.x;
-        let text = b.line(line);
-        let start = b.line_start(line);
-        let tab = doc.indent().size;
-        if let Some(row) = frame.row(line) {
-            let width = row.shaped.width();
-            if x >= row.x0 && (x <= row.x0 + width || row.window.end == text.len()) {
-                let shown = row.shaped.closest_index_for_x(x - row.x0);
-                let column = row.window.start + from_display(&row.substitutes, shown);
-                return b.clip(start + column.min(text.len()));
-            }
-        }
-        let visible = (x / frame.advance).round().max(0.0) as usize;
-        start + words::column_for_visible(text, visible, tab)
-    }
-
     /// The line and pointer column under a window position (whole
     /// advances from the text origin, past the line end too) for a box selection.
     fn column_at(doc: &Document, frame: &Frame, position: Point<Pixels>) -> (usize, usize) {
@@ -1102,21 +1073,6 @@ impl CodeEditor {
         };
         let x = position.x - frame.origin.x;
         (line, (x / frame.advance).round().max(0.0) as usize)
-    }
-
-    /// X of `offset` from the text origin.
-    fn x_for(doc: &Document, frame: &Frame, offset: usize) -> Pixels {
-        let b = doc.buffer();
-        let p = b.point(offset);
-        if let Some(row) = frame.row(p.line)
-            && p.column >= row.window.start
-            && p.column <= row.window.end
-        {
-            let shown = to_display(&row.substitutes, p.column - row.window.start);
-            return row.x0 + row.shaped.x_for_index(shown);
-        }
-        let tab = doc.indent().size;
-        frame.advance * words::visible_column(b.line(p.line), p.column, tab) as f32
     }
 
     fn mouse_down(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -1601,8 +1557,8 @@ impl EntityInputHandler for CodeEditor {
             x0 + frame.advance
         };
         Some(Bounds::from_corners(
-            point(x0, top),
-            point(x1.max(x0), top + frame.line_height),
+            point(x0.min(x1), top),
+            point(x0.max(x1), top + frame.line_height),
         ))
     }
 
@@ -1735,8 +1691,9 @@ fn rounded_corners(rects: &[Bounds<Pixels>], radius: Pixels) -> Vec<gpui::Corner
     (0..rects.len())
         .map(|i| {
             let r = rects[i];
-            let prev = i.checked_sub(1).map(|k| rects[k]).filter(|p| joined(p, &r));
-            let next = rects.get(i + 1).copied().filter(|n| joined(&r, n));
+            // Beside right-to-left words a line can have more than one.
+            let prev = rects[..i].iter().rev().copied().find(|p| joined(p, &r));
+            let next = rects[i + 1..].iter().copied().find(|n| joined(&r, n));
             // Rounded unless the neighbour covers that corner's edge.
             let left = |o: Option<Bounds<Pixels>>| match o {
                 Some(o) => !(o.left() < r.left() || near(o.left(), r.left())),
@@ -2068,6 +2025,7 @@ impl Element for EditorElement {
                 .collect();
             let runs = if shown.is_empty() { Vec::new() } else { runs };
             let shaped = text_system.shape_line(shown.into(), font_size, &runs, None);
+            let shaped = PlacedLine::new(shaped, &runs);
             let number = style.line_numbers.then(|| {
                 let label = (line + 1).to_string();
                 let color = if caret_lines.binary_search(&line).is_ok() {
@@ -2288,14 +2246,7 @@ impl Element for EditorElement {
                 if a == z && !newline {
                     continue;
                 }
-                let x0 = CodeEditor::x_for(doc, &frame, a);
-                let x1 =
-                    CodeEditor::x_for(doc, &frame, z) + if newline { advance } else { px(0.0) };
-                let top = frame.top(line - 1);
-                out.push(Bounds::from_corners(
-                    point(frame.origin.x + x0, top),
-                    point(frame.origin.x + x1, top + line_height),
-                ));
+                CodeEditor::each_box(doc, &frame, a..z, newline, |bounds| out.push(bounds));
             }
         };
         let mut selections = Vec::new();
@@ -2395,9 +2346,9 @@ impl Element for EditorElement {
                     if !shown(line) {
                         continue;
                     }
-                    let x = frame.origin.x + CodeEditor::x_for(doc, &frame, at);
-                    let shaped = if c == ' ' { dot.clone() } else { arrow.clone() };
-                    whitespace.push((shaped, point(x, frame.top(line))));
+                    let x = frame.origin.x + CodeEditor::left_of(doc, &frame, at);
+                    let shaped = if c == ' ' { &dot } else { &arrow };
+                    whitespace.push((shaped.clone(), point(x, frame.top(line))));
                 }
             }
         }
@@ -2460,7 +2411,7 @@ impl Element for EditorElement {
                 origin: point(text.left(), top),
                 size: size(text.size.width, line_height),
             });
-            let end_x = frame.origin.x + CodeEditor::x_for(doc, &frame, b.line_end(start));
+            let end_x = frame.origin.x + CodeEditor::right_of(doc, &frame, start);
             let shaped = text_system.shape_line(
                 "\u{22ef}".into(),
                 font_size,
@@ -2517,15 +2468,9 @@ impl Element for EditorElement {
                         ruler_brackets.push(line);
                     }
                     if shown(line) {
-                        let (x0, x1) = (
-                            CodeEditor::x_for(doc, &frame, at),
-                            CodeEditor::x_for(doc, &frame, at + 1),
-                        );
-                        let top = frame.top(line);
-                        bracket_boxes.push(Bounds::from_corners(
-                            point(frame.origin.x + x0, top),
-                            point(frame.origin.x + x1, top + line_height),
-                        ));
+                        CodeEditor::each_box(doc, &frame, at..at + 1, false, |bounds| {
+                            bracket_boxes.push(bounds);
+                        });
                     }
                 }
             }
@@ -2882,9 +2827,7 @@ impl Element for EditorElement {
                     frame.origin.x + row.x0,
                     frame.origin.y + frame.line_height * row.row as f32,
                 );
-                let _ =
-                    row.shaped
-                        .paint(origin, frame.line_height, TextAlign::Left, None, window, cx);
+                row.shaped.paint(origin, frame.line_height, window, cx);
             }
             for (shaped, origin) in &p.whitespace {
                 let _ = shaped.paint(
@@ -3077,6 +3020,16 @@ mod tests {
         // A window keeps the line's tab stops.
         let (shown, _) = display_text("ab\tc", 1..4, 4);
         assert_eq!(shown, "b  c");
+        // What would turn the text after it is a mark; what only says where a word goes is not.
+        for c in ['\u{202a}', '\u{202e}', '\u{2066}', '\u{2069}'] {
+            let (shown, subs) = display_text(&format!("a{c}bc"), 0..6, 4);
+            assert_eq!(shown, "a\u{fffd}bc");
+            assert_eq!([1, 4, 5].map(|at| to_display(&subs, at)), [1, 4, 5]);
+            assert_eq!([1, 2, 3, 4].map(|at| from_display(&subs, at)), [1, 1, 4, 4]);
+        }
+        let marks = "\u{5d0}\u{200f}\u{200e}!";
+        let (shown, subs) = display_text(marks, 0..marks.len(), 4);
+        assert_eq!((shown.as_str(), subs.len()), (marks, 0));
         assert_eq!(utf8_in("a😀b", 1..3), 1..5);
     }
 
@@ -3095,6 +3048,22 @@ mod tests {
         assert_eq!(c[1].top_right, round);
         assert_eq!(c[1].top_left, round);
         assert_eq!(c[0].bottom_left, px(0.0), "inside the longer line below");
+        // Two boxes in one line, over and under a line that covers them, join it flat.
+        let (all, left, right) = (r(0.0, 19.0, 80.0), (0.0, 20.0), (40.0, 60.0));
+        for y in [0.0, 38.0] {
+            let mut rects = vec![r(left.0, y, left.1), r(right.0, y, right.1)];
+            rects.insert(if y == 0.0 { 2 } else { 0 }, all);
+            let c = rounded_corners(&rects, round);
+            let two = if y == 0.0 { &c[..2] } else { &c[1..] };
+            for c in two {
+                let (inner, outer) = if y == 0.0 {
+                    ((c.bottom_left, c.bottom_right), (c.top_left, c.top_right))
+                } else {
+                    ((c.top_left, c.top_right), (c.bottom_left, c.bottom_right))
+                };
+                assert_eq!((inner, outer), ((px(0.0), px(0.0)), (round, round)));
+            }
+        }
         // Lines that do not touch (a folded gap) round fully.
         let c = rounded_corners(&[r(0.0, 0.0, 10.0), r(0.0, 57.0, 10.0)], round);
         assert_eq!(c[0].bottom_left, round);

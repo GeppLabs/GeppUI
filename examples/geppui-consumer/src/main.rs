@@ -774,7 +774,7 @@ fn main() {
                 origin: point(px(40.0), px(40.0)),
                 size: size(px(1180.0), px(640.0)),
             };
-            cx.open_window(
+            let opening = cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     titlebar: Some(TitlebarOptions {
@@ -814,9 +814,14 @@ fn main() {
                         }
                     })
                 },
-            )
-            .expect("open the demo window");
-            lists::open(cx);
-            cx.activate(true);
+            );
+            cx.spawn(async move |cx| {
+                opening.await.expect("open the demo window");
+                cx.update(|cx| {
+                    lists::open(cx);
+                    cx.activate(true);
+                });
+            })
+            .detach();
         });
 }

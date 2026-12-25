@@ -9,8 +9,7 @@ use std::rc::Rc;
 use geppui::{
     ListRows, ListState, RowHeights, RowKey, RowState, SelectionMode, SplitSize, SplitterState,
     TabItems, TabKey, TabState, TabStripState, TreeHierarchy, TreeNodes, TreeRow, TreeState, list,
-    splitter,
-    tab_strip, tree,
+    splitter, tab_strip, tree,
 };
 use gpui::{
     AnyElement, App, AppContext, Axis, Bounds, Context, IntoElement, ParentElement, Render,
@@ -233,7 +232,7 @@ pub fn open(cx: &mut App) {
         origin: point(px(80.0), px(80.0)),
         size: size(px(900.0), px(560.0)),
     };
-    let opened = cx.open_window(
+    let opening = cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {
@@ -257,7 +256,10 @@ pub fn open(cx: &mut App) {
             })
         },
     );
-    if let Err(error) = opened {
-        eprintln!("the lists window did not open: {error}");
-    }
+    cx.spawn(async move |_| {
+        if let Err(error) = opening.await {
+            eprintln!("the lists window did not open: {error}");
+        }
+    })
+    .detach();
 }

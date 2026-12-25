@@ -35,7 +35,7 @@ Issues own scope, decisions, checks and manual acceptance; GeppUI's work is trac
 
 ## Dependencies
 
-Each new dependency (a crate, a feature of one, a tool or a CI action) needs the owner's individual approval first, after a review of its provenance, license, alternatives, cost and supply chain. Existing dependencies keep their approved scope. Members take dependencies only from `[workspace.dependencies]`; registry versions are exact; no `[patch]`; the only git source is the UI framework, pinned by full commit, the same commit GeppIO uses. Its upgrades go from one stable release to another, each in its own Issue. After a manifest change, refresh the lockfile it touches and run `cargo deny --locked check -W unmaintained` in its folder.
+Each new dependency (a crate, a feature of one, a tool or a CI action) needs the owner's individual approval first, after a review of its provenance, license, alternatives, cost and supply chain. Existing dependencies keep their approved scope. Members take dependencies only from `[workspace.dependencies]`; registry versions are exact; no `[patch]`; no git source. The UI framework is pinned at a published release, the one GeppIO uses. Its upgrades go from one release to another, each in its own Issue. After a manifest change, refresh the lockfile it touches and run `cargo deny --locked check -W unmaintained` in its folder.
 
 ## Language and voice
 

@@ -20,9 +20,9 @@ use gpui::{
     App, Bounds, Context, Element, ElementId, ElementInputHandler, Entity, EntityInputHandler,
     EventEmitter, FocusHandle, Focusable, FontWeight, GlobalElementId, InspectorElementId,
     InteractiveElement, IntoElement, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ParentElement, Pixels, Point, Render, ShapedLine, SharedString,
-    StatefulInteractiveElement, Style, Styled, TextAlign, TextRun, UTF16Selection, Window, div,
-    fill, point, prelude::FluentBuilder, px, relative, size,
+    MouseUpEvent, ParentElement, Pixels, Point, Render, SharedString, StatefulInteractiveElement,
+    Style, Styled, TextRun, UTF16Selection, Window, div, fill, point, prelude::FluentBuilder, px,
+    relative, size,
 };
 
 mod keys;
@@ -30,6 +30,7 @@ mod keys;
 use crate::field_words::next_boundary;
 
 pub use crate::field_words::{word_end, word_start};
+use crate::placed_line::PlacedLine;
 use crate::{Accessible, AutomationId, appearance, metrics};
 
 /// What a field reports to its owner.
@@ -59,7 +60,7 @@ pub struct TextField {
     size: f32,
     line_height: f32,
     weight: FontWeight,
-    line: Option<ShapedLine>,
+    line: Option<PlacedLine>,
     bounds: Option<Bounds<Pixels>>,
     scroll: Pixels,
     selecting: bool,
@@ -509,8 +510,11 @@ impl EntityInputHandler for TextField {
         let start = line.x_for_index(offset_from_utf16(&self.text, range.start));
         let end = line.x_for_index(offset_from_utf16(&self.text, range.end));
         Some(Bounds::from_corners(
-            point(bounds.left() + start - self.scroll, bounds.top()),
-            point(bounds.left() + end - self.scroll, bounds.bottom()),
+            point(bounds.left() + start.min(end) - self.scroll, bounds.top()),
+            point(
+                bounds.left() + start.max(end) - self.scroll,
+                bounds.bottom(),
+            ),
         ))
     }
 
@@ -596,9 +600,9 @@ struct TextLine {
 }
 
 struct Prepared {
-    line: ShapedLine,
+    line: PlacedLine,
     origin: Point<Pixels>,
-    selection: Option<Bounds<Pixels>>,
+    selection: Vec<Bounds<Pixels>>,
     caret: Option<Bounds<Pixels>>,
 }
 
@@ -647,7 +651,7 @@ impl Element for TextLine {
         let (shown, color): (SharedString, _) = if empty {
             (field.placeholder.clone(), t.text_muted)
         } else {
-            (field.text.clone().into(), t.text)
+            (crate::own_order(field.text.clone()), t.text)
         };
         // Runs split at the selection (the Windows highlight: white on the system
         // blue, only while focused) and at the IME composition (underlined).
@@ -687,6 +691,7 @@ impl Element for TextLine {
         let line = window
             .text_system()
             .shape_line(shown, m.px(field.size), &runs, None);
+        let line = PlacedLine::new(line, &runs);
         let caret_x = if empty {
             px(0.0)
         } else {
@@ -704,14 +709,15 @@ impl Element for TextLine {
             scroll = px(0.0);
         }
         let origin = point(bounds.left() - scroll, bounds.top());
-        let selection = (field.focused && !field.selection.is_empty() && !empty).then(|| {
-            let start = line.x_for_index(field.selection.start);
-            let end = line.x_for_index(field.selection.end);
-            Bounds::from_corners(
-                point(origin.x + start, bounds.top()),
-                point(origin.x + end, bounds.bottom()),
-            )
-        });
+        let mut selection = Vec::new();
+        if field.focused && !field.selection.is_empty() && !empty {
+            line.each_place(field.selection.clone(), |place| {
+                selection.push(Bounds::from_corners(
+                    point(origin.x + place.start, bounds.top()),
+                    point(origin.x + place.end, bounds.bottom()),
+                ));
+            });
+        }
         // The caret in place of an empty selection, as the library's blink rule draws it.
         let has_caret = field.focused && field.selection.is_empty();
         let blink = field.blink.caret(has_caret, now, window, cx);
@@ -754,17 +760,11 @@ impl Element for TextLine {
         );
         let line_height = bounds.size.height;
         window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
-            if let Some(selection) = prepared.selection {
-                window.paint_quad(fill(selection, gpui::rgb(0x0078d7)));
+            for selection in &prepared.selection {
+                window.paint_quad(fill(*selection, gpui::rgb(0x0078d7)));
             }
-            let _ = prepared.line.paint(
-                prepared.origin,
-                line_height,
-                TextAlign::Left,
-                None,
-                window,
-                cx,
-            );
+            let line = &prepared.line;
+            line.paint(prepared.origin, line_height, window, cx);
             if let Some(caret) = prepared.caret {
                 window.paint_quad(fill(caret, t.text));
             }
@@ -779,6 +779,9 @@ impl Element for TextLine {
 
 #[cfg(test)]
 mod tests_blink;
+
+#[cfg(test)]
+mod tests_order;
 
 #[cfg(test)]
 mod tests {

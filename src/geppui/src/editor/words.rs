@@ -222,6 +222,41 @@ pub fn is_wide(c: char) -> bool {
         || (129648..=129782).contains(&x)
 }
 
+/// Whether a line with `c` in it can have text that goes from the right to the left: `c` is of a
+/// script that does, or a control character that turns the direction.
+pub fn turns(c: char) -> bool {
+    matches!(
+        c,
+        '\u{590}'..='\u{8ff}'
+            | '\u{200f}'
+            | '\u{202b}'
+            | '\u{202e}'
+            | '\u{2067}'
+            | '\u{fb1d}'..='\u{fdff}'
+            | '\u{fe70}'..='\u{fefc}'
+            | '\u{10800}'..='\u{10fff}'
+            | '\u{1e800}'..='\u{1efff}'
+    )
+}
+
+/// Whether `c` turns the direction of the text after it, without being seen: a text with one is
+/// shown in another order than its own.
+pub fn reorders(c: char) -> bool {
+    matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+/// What stands for a character that is not drawn as it is: the picture of a control character, and
+/// a mark for one that [`reorders`] the text.
+pub fn picture(c: char) -> Option<char> {
+    match c {
+        // Control Pictures: U+2400 + code, and U+2421 for DEL.
+        '\0'..='\u{1f}' => char::from_u32(0x2400 + c as u32),
+        '\u{7f}' => Some('\u{2421}'),
+        c if reorders(c) => Some(char::REPLACEMENT_CHARACTER),
+        _ => None,
+    }
+}
+
 /// The visible column after `c` at visible column `column`.
 pub fn next_visible(c: char, column: usize, tab: usize) -> usize {
     if c == '\t' {

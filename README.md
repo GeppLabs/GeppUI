@@ -1,6 +1,6 @@
 # GeppUI
 
-GeppUI is a set of reusable component libraries for desktop interfaces in Rust, built on the UI framework that the root `Cargo.toml` pins by full commit. The libraries know nothing about the programs that use them: a program installs its appearance and its texts, passes the ids of its elements, and composes the components. GeppIO uses them.
+GeppUI is a set of reusable component libraries for desktop interfaces in Rust, built on the UI framework that the root `Cargo.toml` pins at a published release. The libraries know nothing about the programs that use them: a program installs its appearance and its texts, passes the ids of its elements, and composes the components. GeppIO uses them.
 
 Windows is the validated system; Linux and macOS come later.
 
@@ -22,7 +22,7 @@ You need the Visual Studio Build Tools with the C++ workload and the Windows SDK
 cargo build --locked --workspace
 ```
 
-The first build downloads the dependencies, including about 1.2 GB of source for the UI framework.
+The first build downloads the dependencies.
 
 Checks:
 

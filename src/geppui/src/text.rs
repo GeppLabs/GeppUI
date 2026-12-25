@@ -1,4 +1,5 @@
-//! A single-line label with CSS `letter-spacing`.
+//! What a text that comes from outside is shown as ([`own_order`]), and a single-line label with
+//! CSS `letter-spacing` ([`spaced_text`]).
 //!
 //! GPUI has no letter-spacing. The line is shaped once (keeping kerning) and each glyph is
 //! painted with an extra offset of `spacing × glyph index`, as spacing is added
@@ -8,7 +9,19 @@ use gpui::{
     canvas, point, px,
 };
 
+use crate::editor::words::reorders;
 use crate::metrics::Metrics;
+
+/// `text` as it is to be shown when it comes from outside, such as a file's name: each character
+/// that turns the direction of the text after it is a mark, U+FFFD. The mark takes as many bytes,
+/// so a place in the one is the same place in the other.
+pub fn own_order(text: impl Into<SharedString>) -> SharedString {
+    let text = text.into();
+    match text.contains(reorders) {
+        true => text.replace(reorders, "\u{fffd}").into(),
+        false => text,
+    }
+}
 
 /// A single-line label with letter spacing; build it with [`spaced_text`].
 #[derive(IntoElement)]
@@ -190,6 +203,26 @@ impl RenderOnce for SpacedText {
 
 #[cfg(test)]
 mod tests {
+    use super::own_order;
+
+    #[test]
+    fn what_turns_a_text_is_a_mark_of_as_many_bytes() {
+        let name = "photo\u{202e}gpj.exe";
+        let shown = own_order(name);
+        assert_eq!((shown.len(), &*shown), (name.len(), "photo\u{fffd}gpj.exe"));
+        for c in ('\u{202a}'..='\u{202e}').chain('\u{2066}'..='\u{2069}') {
+            assert_eq!(own_order(format!("a{c}{c}b")), "a\u{fffd}\u{fffd}b");
+        }
+        // What only says where a word goes stays, and so does a text without any.
+        for text in [
+            "",
+            "\u{5d0}\u{200f}\u{61c}!",
+            "\u{2065}\u{206a}\u{2029}\u{202f}",
+        ] {
+            assert_eq!(own_order(text), text);
+        }
+    }
+
     #[test]
     fn ellipsis_keeps_the_glyphs_that_fit() {
         let ends = [10.0, 20.0, 30.0, 40.0];
