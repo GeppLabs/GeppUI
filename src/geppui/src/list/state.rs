@@ -39,6 +39,9 @@ pub(crate) struct Inner {
     /// The viewport's height in CSS pixels and its bounds in the window, at the last frame.
     pub viewport: f64,
     pub bounds: Bounds<Pixels>,
+    /// How much of the viewport nobody could see at the last frame, at its top and at its bottom,
+    /// in CSS pixels: what is outside of something that scrolls around the list.
+    pub hidden: (f64, f64),
     /// Window pixels per CSS pixel at the last frame.
     pub scale: f32,
     /// The scroll asked for, made at the next frame.
@@ -47,6 +50,10 @@ pub(crate) struct Inner {
     pub anchor: Option<(RowKey, usize)>,
     /// The cursor's row: its key and index.
     pub cursor: Option<(RowKey, usize)>,
+    /// The cursor's row went, and the cursor stayed at its place, on a row that nobody chose.
+    pub left: bool,
+    /// The row that the last first press was on, which a double click activates.
+    pub pressed: Option<RowKey>,
     /// The other end of a range selection: its key and index.
     pub anchor_row: Option<(RowKey, usize)>,
     pub selected: HashSet<RowKey>,
@@ -62,6 +69,9 @@ pub(crate) struct Inner {
     pub typed: (String, f64),
 }
 
+/// What rounding may leave of a row that sits exactly at an edge, CSS pixels.
+const SLACK: f64 = 0.01;
+
 /// A scroll to a row, asked for and not made yet.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Pending {
@@ -70,6 +80,23 @@ pub(crate) struct Pending {
     pub key: Option<RowKey>,
     pub index: usize,
     pub to: ScrollTo,
+    /// A press asked for it: the list alone scrolls, and nothing around it moves under the pointer.
+    pub by_press: bool,
+    /// What scrolls around the list was asked for it before the row was built.
+    pub again: bool,
+}
+
+impl Pending {
+    /// To row `index` (key `key`), as short as can be.
+    pub fn nearest(index: usize, key: RowKey) -> Self {
+        Self {
+            key: Some(key),
+            index,
+            to: ScrollTo::Nearest,
+            by_press: false,
+            again: false,
+        }
+    }
 }
 
 impl ListState {
@@ -83,10 +110,13 @@ impl ListState {
             scroll: 0.0,
             viewport: 0.0,
             bounds: Bounds::default(),
+            hidden: (0.0, 0.0),
             scale: 1.0,
             pending: None,
             anchor: None,
             cursor: None,
+            left: false,
+            pressed: None,
             anchor_row: None,
             selected: HashSet::new(),
             visible: 0..0,
@@ -140,11 +170,14 @@ impl ListState {
 
     /// Scrolls row `index` into view at the next frame: the row that has this index then.
     /// ([`ListState::select`] knows its row by key, and follows it when the rows change first.)
+    /// What scrolls around the list brings the row into view too ([`crate::ScrollArea`]).
     pub fn scroll_to(&self, index: usize, to: ScrollTo) {
         self.0.borrow_mut().pending = Some(Pending {
             key: None,
             index,
             to,
+            by_press: false,
+            again: false,
         });
     }
 
@@ -192,6 +225,16 @@ impl ListState {
         }
     }
 
+    /// The cursor is on a row that nobody chose, which took the place of the one it was on: a list
+    /// of one selected row selects none, and the next Enter chooses that row.
+    pub(crate) fn leave_cursor(&self) {
+        let mut s = self.0.borrow_mut();
+        s.left = true;
+        if s.selection_mode == SelectionMode::Single {
+            s.selected.clear();
+        }
+    }
+
     /// Clears the selection; the cursor stays.
     pub fn clear_selection(&self) {
         self.0.borrow_mut().selected.clear();
@@ -203,6 +246,7 @@ impl Inner {
     fn place_cursor(&mut self, index: usize, key: RowKey) {
         self.cursor = Some((key, index));
         self.anchor_row = Some((key, index));
+        self.left = false;
     }
 
     /// The row of `key` becomes the only selected one.
@@ -213,11 +257,7 @@ impl Inner {
 
     /// Asks for a scroll that shows row `index` (key `key`), as short as can be.
     pub fn show(&mut self, index: usize, key: RowKey) {
-        self.pending = Some(Pending {
-            key: Some(key),
-            index,
-            to: ScrollTo::Nearest,
-        });
+        self.pending = Some(Pending::nearest(index, key));
     }
 
     /// Reads the provider's heights and moves the cursor, the selection and the scroll
@@ -284,6 +324,7 @@ impl Inner {
         };
         let from = self.cursor;
         self.cursor = from.and_then(now);
+        self.left |= from.map(|(key, _)| key) != self.cursor.map(|(key, _)| key);
         self.anchor_row = if self.anchor_row == from {
             self.cursor
         } else {
@@ -301,10 +342,11 @@ impl Inner {
         });
         if !self.selected.is_empty() {
             match self.selection_mode {
-                // One row: the cursor's, wherever it went.
+                // One row: the cursor's, wherever it is now, and none when it went.
                 SelectionMode::Single => {
+                    let chosen = self.cursor.filter(|_| !self.left);
                     self.selected.clear();
-                    self.selected.extend(self.cursor.map(|(key, _)| key));
+                    self.selected.extend(chosen.map(|(key, _)| key));
                 }
                 // Several rows: the ones still present, in one pass over the keys.
                 SelectionMode::Multiple => {
@@ -348,18 +390,21 @@ impl Inner {
         self.heights.set(index, height)
     }
 
-    /// The most the list scrolls, CSS pixels.
+    /// The most the list scrolls, CSS pixels. Less than a pixel of the window is what rounding left
+    /// of a list with room for all its rows, and no scroll.
     pub fn max_scroll(&self) -> f64 {
-        (self.heights.total() - self.viewport).max(0.0)
+        let most = self.heights.total() - self.viewport;
+        if most * f64::from(self.scale) < 1.0 {
+            return 0.0;
+        }
+        most
     }
 
-    /// After the viewport shrank from `before` CSS pixels: a cursor's row that was whole in
-    /// view at that height (at the current position, the rows' changes since the last frame
-    /// applied) asks to stay in view, as far as needed ([`ScrollTo::Nearest`]), unless another
-    /// scroll is pending.
-    pub fn keep_cursor(&mut self, before: f64) {
-        /// What rounding may leave of a row that sat exactly at an edge, CSS pixels.
-        const SLACK: f64 = 0.01;
+    /// After the viewport shrank from `before` CSS pixels, of which `hidden` were out of sight at
+    /// its top and at its bottom: a cursor's row that was whole in view at that height (at the
+    /// current position, the rows' changes since the last frame applied) asks to stay in view, as
+    /// far as needed ([`ScrollTo::Nearest`]), unless another scroll is pending.
+    pub fn keep_cursor(&mut self, before: f64, hidden: (f64, f64)) {
         if self.pending.is_some() {
             return;
         }
@@ -368,7 +413,8 @@ impl Inner {
         };
         let top = self.heights.top(index);
         let bottom = top + self.heights.height(index);
-        if top >= self.scroll - SLACK && bottom <= self.scroll + before + SLACK {
+        let (above, below) = (self.scroll + hidden.0, self.scroll + before - hidden.1);
+        if top >= above - SLACK && bottom <= below + SLACK {
             self.show(index, key);
         }
     }
@@ -398,13 +444,14 @@ impl Inner {
         placed.map(|(_, still)| still)
     }
 
-    /// Rows per page: the viewport's height in rows of the cursor's height, at least one.
+    /// Rows per page: what is seen of the viewport in rows of the cursor's height, at least one.
     pub fn page_rows(&self) -> usize {
         let height = self
             .cursor
             .map_or(self.heights.height(0), |(_, i)| self.heights.height(i))
             .max(1.0);
-        ((self.viewport / height).floor() as usize).max(1)
+        let seen = self.viewport - self.hidden.0 - self.hidden.1;
+        (((seen + SLACK) / height).floor() as usize).max(1)
     }
 }
 

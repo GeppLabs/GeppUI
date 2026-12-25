@@ -325,9 +325,15 @@ fn keys(
                 return;
             };
             if let Some(watch) = &watch {
-                let (press, on_key) = (press.clone(), on_key.clone());
+                let end = Rc::new((press.clone(), on_key.clone()));
                 let out = window.on_focus_out(&focus, cx, move |_, window, cx| {
-                    on_key(&press, KeyInput::End, window, cx);
+                    // The focus is seen to leave while the window is drawn, when no change asks
+                    // for a frame: the consumer hears of it after that.
+                    let end = end.clone();
+                    window.defer(cx, move |window, cx| {
+                        let (press, on_key) = &*end;
+                        on_key(press, KeyInput::End, window, cx);
+                    });
                 });
                 *watch.borrow_mut() = Some(out);
             }

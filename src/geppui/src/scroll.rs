@@ -9,18 +9,30 @@
 //!
 //! The bars are the shared [`crate::scrollbar`](mod@crate::scrollbar): a thumb can be dragged, a press on the track
 //! scrolls a page and a press on an arrow a step.
+//!
+//! A scroll area brings into view what asks for it inside, moving as little as that needs: the
+//! cursor of a [`crate::list`](mod@crate::list) when it moves, a control when the keyboard puts the
+//! focus on it, and any element that calls [`Window::request_autoscroll`] while it is prepainted.
+//! Of several areas in one another each does its part. A press with the pointer moves nothing, and
+//! neither does a [`ScrollArea::locked`] area, nor a scroller that is not one of these: an element
+//! that a program makes scroll by itself, or a popover without [`crate::Popover::scrollbar`].
 use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Axis, FocusHandle, InteractiveElement, IntoElement, ParentElement, Pixels,
     RenderOnce, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, div, point,
-    prelude::FluentBuilder, px,
+    prelude::FluentBuilder, px, size,
 };
 
+use crate::focus::ControlFocus;
 use crate::keymap::controls::scroll_area as scroll_keys;
 pub use crate::scrollbar::thumb_geometry;
 use crate::scrollbar::{ScrollTarget, ScrollbarStyle, scrollbar};
 use crate::{Accessible, metrics};
+
+pub(crate) mod into_view;
+#[cfg(test)]
+mod tests_into_view;
 
 /// A scroll area with a custom scrollbar; build it with [`scroll_area`].
 #[derive(IntoElement)]
@@ -41,7 +53,7 @@ pub struct ScrollArea {
     /// Keeps the offset but takes no wheel or drag (inert content while editing).
     locked: bool,
     /// A focusable scroller (`tabIndex=0`) that scrolls by keyboard, with its role and name.
-    keyboard: Option<(FocusHandle, gpui::Role, SharedString)>,
+    keyboard: Option<(ControlFocus, gpui::Role, SharedString)>,
     children: Vec<AnyElement>,
 }
 
@@ -150,11 +162,11 @@ impl ScrollArea {
     /// element), exposed with `role` and `label`.
     pub fn keyboard(
         mut self,
-        focus: &FocusHandle,
+        focus: impl Into<ControlFocus>,
         role: gpui::Role,
         label: impl Into<SharedString>,
     ) -> Self {
-        self.keyboard = Some((focus.clone(), role, label.into()));
+        self.keyboard = Some((focus.into(), role, label.into()));
         self
     }
     /// Thin bars on both axes for `content` inside a `viewport` (CSS pixels, width and
@@ -164,6 +176,22 @@ impl ScrollArea {
         self.both = true;
         self.bars = Some(bars_needed(content, viewport, self.gutter));
         self
+    }
+
+    /// The look of its bars.
+    fn bar_style(&self, theme: &crate::Theme) -> ScrollbarStyle {
+        let mut style = if self.thin {
+            ScrollbarStyle::thin(theme)
+        } else {
+            ScrollbarStyle::classic(theme)
+        };
+        style.gutter = self.gutter;
+        style.thumb = self.thumb;
+        style.only_when_scrollable = self.thin || self.auto;
+        if !self.arrows {
+            style.arrows = None;
+        }
+        style
     }
 }
 
@@ -199,17 +227,7 @@ impl RenderOnce for ScrollArea {
             !(self.thin || self.auto) || f32::from(self.handle.max_offset().y) > 0.5,
             false,
         ));
-        let mut style = if self.thin {
-            ScrollbarStyle::thin(&t)
-        } else {
-            ScrollbarStyle::classic(&t)
-        };
-        style.gutter = self.gutter;
-        style.thumb = self.thumb;
-        style.only_when_scrollable = self.thin || self.auto;
-        if !self.arrows {
-            style.arrows = None;
-        }
+        let style = self.bar_style(&t);
         let target: Rc<dyn ScrollTarget> = Rc::new(self.handle.clone());
         // Decided bars draw only where a gutter was reserved; the corner is the other bar's.
         let gutter = f32::from(m.px(self.gutter));
@@ -238,42 +256,50 @@ impl RenderOnce for ScrollArea {
                 .corner(corner(vertical))
             }),
         ];
+        let reserved = |bar: bool| if bar { m.px(self.gutter) } else { px(0.0) };
+        let covered = size(reserved(reserve), reserved(reserve_x));
+        let keyboard = self.keyboard.map(|(focus, role, label)| {
+            let focus = crate::focus::control(&self.id, Some(focus), window, cx);
+            (focus, role, label)
+        });
+        // The area itself is brought into view by what scrolls around it.
+        let brings = keyboard
+            .as_ref()
+            .and_then(|(focus, ..)| crate::focus::brings_into_view(focus, window));
         // The scrolling element is named; its wrapper, which does not scroll, records the
         // bounds.
         let base = crate::automation::name_only(div().id(self.id.clone()), &self.id)
-            .when_some(self.keyboard.clone(), |el, (focus, role, label)| {
+            .when_some(keyboard, |el, (focus, role, label)| {
                 let step = f32::from(m.px(40.0));
                 let scroller = el
-                    .track_focus(&focus.clone().tab_stop(true))
+                    .track_focus(&focus)
                     .accessible_role(role)
                     .accessible_name(label);
                 on_scroll_keys(scroller, &focus, target.clone(), step)
             })
             .when_some(self.max_height, |el, h| el.w_full().max_h(h))
             .when(self.max_height.is_none(), |el| el.size_full())
-            .pr(if reserve { m.px(self.gutter) } else { px(0.0) })
-            .pb(if reserve_x {
-                m.px(self.gutter)
-            } else {
-                px(0.0)
-            });
+            .pr(covered.width)
+            .pb(covered.height);
         let scroller = if self.locked {
             let offset = self.handle.offset();
-            base.overflow_hidden().child(
-                div()
-                    .relative()
-                    .left(offset.x)
-                    .top(offset.y)
-                    .children(self.children),
-            )
-        } else if self.both {
-            base.track_scroll(&self.handle)
-                .children(self.children)
-                .overflow_scroll()
+            base.overflow_hidden()
+                .child(
+                    div()
+                        .relative()
+                        .left(offset.x)
+                        .top(offset.y)
+                        .children(self.children),
+                )
+                .into_any_element()
         } else {
-            base.track_scroll(&self.handle)
-                .children(self.children)
-                .overflow_y_scroll()
+            let scroller = base.track_scroll(&self.handle).children(self.children);
+            let scroller = if self.both {
+                scroller.overflow_scroll()
+            } else {
+                scroller.overflow_y_scroll()
+            };
+            into_view::into_view(scroller, &self.handle, covered, self.both).into_any_element()
         };
         let fit = self.max_height.is_some();
         div()
@@ -282,6 +308,7 @@ impl RenderOnce for ScrollArea {
             .when(!fit, |el| el.size_full())
             .child(scroller)
             .children(crate::automation::bounds_probe(self.id.clone()))
+            .children(brings)
             .children(bars.into_iter().flatten())
     }
 }

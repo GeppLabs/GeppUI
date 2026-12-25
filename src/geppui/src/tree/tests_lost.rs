@@ -43,10 +43,14 @@ fn after(gone: &[RowKey], read: Read) -> (Option<RowKey>, Option<RowKey>) {
     now(&state)
 }
 
-/// Where the cursor is, the only selected row, and what the host is still to hear of it.
+/// Where the cursor is, the only selected row, and what the host is still to hear of it. A root,
+/// which has no node above it, took the cursor for its place alone: it is not selected.
 fn now(state: &TreeState) -> (Option<RowKey>, Option<RowKey>) {
     let (key, index) = state.list().cursor().expect("a cursor");
-    assert_eq!(state.list().selected(), [key]);
+    let by_place = key == 3;
+    assert_eq!(state.list().0.borrow().left, by_place);
+    let selected: &[RowKey] = if by_place { &[] } else { &[key] };
+    assert_eq!(state.list().selected(), selected);
     if key != WAY[3] {
         assert_eq!(state.index_of(key), Some(index), "a cursor that moved");
     }

@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use super::entry::{Entry, narrow};
-use super::lost::heir;
+use super::lost::{Heir, heir};
 use super::{TreeHierarchy, TreeRow};
 use crate::list::row_keys::{KeySet, find_rows};
 use crate::list::{ListState, RowAccessibility, RowHeights, RowKey, RowState, SelectionMode};
@@ -233,20 +233,24 @@ impl TreeState {
         s.shown.drain(index + 1..end);
         s.changed(index + 1, end - index - 1, 0);
         if held {
-            self.move_cursor(&mut s, index);
+            self.move_cursor(&mut s, Heir::Above(index));
         }
         true
     }
 
-    /// The cursor, whose row went, moves to shown row `to` (the last row when `to` is past
-    /// the end); the host hears it when the tree is next drawn.
-    fn move_cursor(&self, s: &mut Inner, to: usize) {
+    /// The cursor, whose row went, moves to its heir, or to the last row when that is past the
+    /// end; the host hears it when the tree is next drawn.
+    fn move_cursor(&self, s: &mut Inner, to: Heir) {
+        let (Heir::Above(row) | Heir::AtItsPlace(row)) = to;
         let Some(last) = s.shown.len().checked_sub(1) else {
             return;
         };
-        let index = to.min(last);
+        let index = row.min(last);
         let key = s.shown[index].key;
         self.list.select(index, key);
+        if let Heir::AtItsPlace(_) = to {
+            self.list.leave_cursor();
+        }
         s.moved = Some((key, index));
     }
 
@@ -279,7 +283,8 @@ impl TreeState {
     /// The cursor stays on its node while that node is still shown. A cursor whose node went
     /// moves to the nearest node above it that is still shown, which is `parent` when no nearer
     /// one is. At the top level, when none of them is still shown, it moves to the row that now
-    /// has its index, whatever came or went above it. That row scrolls into view, and
+    /// has its index, whatever came or went above it, and no row is selected: the next Enter
+    /// selects that one and does not activate it. The row scrolls into view, and
     /// [`super::Tree::on_select`] hears it when the tree is next drawn. For a change that nobody
     /// asked for, first move the cursor to a row that stays, with
     /// [`crate::ListState::set_cursor`] on [`TreeState::list`]: then nothing scrolls and nothing
@@ -341,8 +346,8 @@ impl TreeState {
             s.shown.splice(start..end, rows);
         }
         s.changed(start, removed, inserted);
-        if let Some(index) = heir {
-            self.move_cursor(&mut s, index);
+        if let Some(heir) = heir {
+            self.move_cursor(&mut s, heir);
         }
         true
     }
@@ -509,7 +514,8 @@ impl TreeState {
         s.shown.drain(index..end);
         s.changed(index, end - index, 0);
         if lost {
-            self.move_cursor(&mut s, parent_row.unwrap_or(index));
+            let heir = parent_row.map_or(Heir::AtItsPlace(index), Heir::Above);
+            self.move_cursor(&mut s, heir);
         }
         true
     }
@@ -613,9 +619,13 @@ impl TreeState {
         s.shown = rows;
         s.built = true;
         s.changed(0, total, count);
-        if let (Some(index), Some(last)) = (heir, count.checked_sub(1)) {
-            let index = index.min(last);
+        if let (Some(heir), Some(last)) = (heir, count.checked_sub(1)) {
+            let (Heir::Above(row) | Heir::AtItsPlace(row)) = heir;
+            let index = row.min(last);
             self.list.hand_cursor_to(index, s.shown[index].key);
+            if let Heir::AtItsPlace(_) = heir {
+                self.list.leave_cursor();
+            }
         }
     }
 

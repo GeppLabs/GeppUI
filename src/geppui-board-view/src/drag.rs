@@ -285,13 +285,23 @@ impl<A: Copy + PartialEq> ZoneHover<A> {
         }
     }
     /// The pointer is over `over` (or no zone): its highlight eases in over `duration_ms`
-    /// and every other one eases out.
+    /// and every other one eases out. A highlight that goes there already is left as it is, so
+    /// a pointer that moves over the same zone starts nothing.
     pub fn hover(&mut self, over: Option<A>, duration_ms: f64, easing: CubicBezier) {
         for (area, t) in &mut self.zones {
             let target = if over == Some(*area) { 1.0 } else { 0.0 };
-            t.request(target, duration_ms, easing);
+            if t.target() != target {
+                t.request(target, duration_ms, easing);
+            }
         }
         self.over = over;
+    }
+    /// Whether a highlight of `drawn`, the areas that a frame samples, is still easing. One
+    /// starts at the first frame that samples it: that of an area which is not drawn waits for
+    /// that, and asks for no frame meanwhile.
+    pub fn animating(&self, drawn: &[A], now: f64) -> bool {
+        let mut zones = self.zones.iter();
+        zones.any(|(area, t)| drawn.contains(area) && t.animating(now))
     }
     /// The gesture ended: every highlight is off at once.
     pub fn clear(&mut self) {
@@ -310,10 +320,6 @@ impl<A: Copy + PartialEq> ZoneHover<A> {
             .iter_mut()
             .find(|(a, _)| *a == area)
             .map_or(0.0, |(_, t)| t.sample(now) as f32)
-    }
-    /// Whether a highlight is still easing.
-    pub fn animating(&self, now: f64) -> bool {
-        self.zones.iter().any(|(_, t)| t.animating(now))
     }
 }
 
@@ -654,10 +660,19 @@ mod tests {
         let mut z = ZoneHover::new(["main", "side"]);
         z.hover(Some("side"), 140.0, motion::EASE);
         assert_eq!(z.over(), Some("side"));
-        assert!(z.animating(0.0));
+        assert!(z.animating(&["main", "side"], 0.0));
         assert_eq!(z.sample("side", 0.0), 0.0);
         assert_eq!(z.sample("side", 140.0), 1.0);
         assert_eq!(z.sample("main", 140.0), 0.0);
+        // The pointer moves on over the same one: nothing starts.
+        z.hover(Some("side"), 140.0, motion::EASE);
+        assert!(!z.animating(&["main", "side"], 140.0));
+        // One that is not drawn asks for no frame, and starts when it is drawn again.
+        z.hover(None, 140.0, motion::EASE);
+        assert!(!z.animating(&["main"], 150.0));
+        assert_eq!(z.sample("side", 1000.0), 1.0);
+        assert!(z.animating(&["side"], 1000.0));
+        assert_eq!(z.sample("side", 1140.0), 0.0);
         z.clear();
         assert_eq!((z.over(), z.sample("side", 141.0)), (None, 0.0));
         assert_eq!(z.sample("other", 0.0), 0.0);

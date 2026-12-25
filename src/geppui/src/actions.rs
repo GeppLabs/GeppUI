@@ -5,10 +5,11 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, ClickEvent, FocusHandle, IntoElement, ParentElement, RenderOnce, SharedString, Styled,
-    Window, prelude::FluentBuilder,
+    App, ClickEvent, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window,
+    prelude::FluentBuilder,
 };
 
+use crate::focus::ControlFocus;
 use crate::pressable::{ClickHandler, FocusRing, pressable};
 use crate::{css_weight, icon, metrics};
 
@@ -24,7 +25,7 @@ pub struct TextAction {
     pressed: bool,
     destructive: bool,
     on_click: Option<ClickHandler>,
-    focus: Option<FocusHandle>,
+    focus: Option<ControlFocus>,
     /// Accessible name when it differs from the visible label (`aria-label`).
     aria: Option<SharedString>,
 }
@@ -84,8 +85,8 @@ impl TextAction {
         self
     }
     /// Uses a host-owned focus handle (to move focus to this control programmatically).
-    pub fn focus(mut self, handle: &FocusHandle) -> Self {
-        self.focus = Some(handle.clone());
+    pub fn focus(mut self, handle: impl Into<ControlFocus>) -> Self {
+        self.focus = Some(handle.into());
         self
     }
     /// The handler called on click; it is not called while the action is disabled.
@@ -167,7 +168,7 @@ pub struct DialogButton {
     disabled: bool,
     shrink: bool,
     on_click: Option<ClickHandler>,
-    focus: Option<FocusHandle>,
+    focus: Option<ControlFocus>,
 }
 
 /// A dialog button with the given id, label and kind.
@@ -201,8 +202,8 @@ impl DialogButton {
         self
     }
     /// Uses a host-owned focus handle (to move focus to this control programmatically).
-    pub fn focus(mut self, handle: &FocusHandle) -> Self {
-        self.focus = Some(handle.clone());
+    pub fn focus(mut self, handle: impl Into<ControlFocus>) -> Self {
+        self.focus = Some(handle.into());
         self
     }
     /// The handler called on click; it is not called while the button is disabled.

@@ -10,15 +10,17 @@
 //! heights live in a structure whose lookups grow with the logarithm of the count, so a
 //! frame costs the same for a hundred rows and for a hundred thousand.
 //!
-//! The list holds the keyboard focus and its rows never do: the keys are the list's actions
+//! The list holds the keyboard focus and its rows never do, but a control that a host puts in a
+//! row takes the focus and the press for itself: the keys are the list's actions
 //! ([`crate::keymap::lists::list`]): the arrows, Home, End and the Page keys move the cursor
 //! and the selection (Shift extends it, Ctrl moves the cursor alone, Ctrl+Space toggles a
 //! row and Ctrl+A selects every row when the list takes several), Enter activates the
-//! cursor's row once per press, and typing the start of a row's name moves to it (the typed
+//! cursor's row once per press (it only selects a row that came to the place of the cursor's own,
+//! which nobody chose), and typing the start of a row's name moves to it (the typed
 //! text starts again after [`TYPE_AHEAD_MS`] on GeppUI's clock; Space belongs to a name
 //! being typed). A click selects a row (with
-//! Ctrl or Shift as the keys do) and a double click activates it, or a single click when the
-//! host asks for it. A wheel scrolls; the shared scrollbar shows the position. Rows a host
+//! Ctrl or Shift as the keys do) and a double click activates it, when both its presses are on that
+//! row wherever the rows moved between them, or a single click when the host asks for it. A wheel scrolls; the shared scrollbar shows the position. Rows a host
 //! marks ([`ListRows::skips`]) are passed over by the keys and take no press. An inert list
 //! ([`List::inert`]) draws the same and takes no focus, keys or presses, but scrolls; a
 //! locked one ([`List::locked`]) takes no input at all.
@@ -28,12 +30,19 @@
 //! stays where it was; when the top row went, the next row in view that is still there stays
 //! where it was, and when they all went the list keeps its distance from the top. When the
 //! cursor's row went, the row that now has its index takes the cursor, with no scroll and
-//! without a word to the host. A host may move the cursor without a scroll
+//! without a word to the host, and a list of one selected row selects none. A host may move the cursor without a scroll
 //! ([`ListState::set_cursor`]). A key or a press that comes
 //! after such a change and before the next frame acts on its row by key: the cursor's row, or
 //! the row drawn under the pointer. A list that keeps its cursor in view
 //! ([`List::keep_cursor_in_view`]) scrolls as little as needed to keep the cursor's row whole on
 //! screen when it gets shorter.
+//!
+//! What scrolls around a list ([`crate::ScrollArea`]) brings into view the row that the list
+//! scrolls to: the cursor's when a key moves it, and the one of [`ListState::select`] and
+//! [`ListState::scroll_to`]. A press moves nothing around the list. So the keys work the same in a list that is as high as its rows
+//! ([`List::fits_rows`]), where a page is what is seen of it. Such a list does not hold in its place
+//! what is read when rows above it come, go or change height: what is around it scrolls, and does
+//! not know them.
 //!
 //! For assistive technology the list has its id, role and name; each shown row is named
 //! `{list id}-row-{key}` with its role, name, description (when the provider gives one),
@@ -52,13 +61,21 @@ mod state;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_act;
+#[cfg(test)]
+mod tests_fit;
+#[cfg(test)]
 mod tests_hold;
+#[cfg(test)]
+mod tests_inside;
 #[cfg(test)]
 mod tests_keep;
 #[cfg(test)]
 mod tests_measured;
 #[cfg(test)]
 mod tests_row_keys;
+#[cfg(test)]
+mod tests_scrolled;
 #[cfg(test)]
 mod tests_work;
 
@@ -71,6 +88,7 @@ use gpui::{
 
 pub use state::{ListState, ScrollTo};
 
+use crate::focus::ControlFocus;
 use crate::scrollbar::{ScrollbarStyle, scrollbar};
 use crate::{Accessible, AutomationId, metrics};
 
@@ -115,7 +133,7 @@ pub(crate) enum Input {
 /// Whether a list selects one row or several.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SelectionMode {
-    /// One row: the cursor's.
+    /// One row: the cursor's, or none once that row went.
     Single,
     /// Several rows: Shift extends a range from the anchor, Ctrl toggles a row.
     Multiple,
@@ -253,11 +271,12 @@ pub struct List {
     role: Role,
     row_role: Role,
     name: Option<SharedString>,
-    focus: Option<gpui::FocusHandle>,
+    focus: Option<ControlFocus>,
     scrollbar: bool,
     input: Input,
     activate_on_click: bool,
     keep_cursor: bool,
+    fits: bool,
     on_activate: Option<RowHandler>,
     on_select: Option<RowHandler>,
     wrap: Option<Wrap>,
@@ -265,7 +284,8 @@ pub struct List {
 }
 
 /// The list `id` over `rows`, with its `state`: the list role, rows as list items, a
-/// classic scrollbar. Size it as a `div` (it fills what it is given).
+/// classic scrollbar. Size it as a `div` (it fills what it is given), or let it be as high as its
+/// rows ([`List::fits_rows`]).
 pub fn list(id: impl Into<SharedString>, state: &ListState, rows: Rc<dyn ListRows>) -> List {
     List {
         id: id.into(),
@@ -279,6 +299,7 @@ pub fn list(id: impl Into<SharedString>, state: &ListState, rows: Rc<dyn ListRow
         input: Input::All,
         activate_on_click: false,
         keep_cursor: false,
+        fits: false,
         on_activate: None,
         on_select: None,
         wrap: None,
@@ -299,8 +320,20 @@ impl List {
         self
     }
     /// Uses a host-owned focus handle instead of the window's registered one for the id.
-    pub fn focus(mut self, handle: &gpui::FocusHandle) -> Self {
-        self.focus = Some(handle.clone());
+    pub fn focus(mut self, handle: impl Into<ControlFocus>) -> Self {
+        self.focus = Some(handle.into());
+        self
+    }
+    /// Makes the list as high as its rows, as far as the place it is in has the room: in a column,
+    /// what comes after it is right below its last row, and past the room it scrolls. Without this
+    /// a list has the height it is given. Rows that were not measured yet count their estimate, so
+    /// a short list of measured rows has its height in the frame after the first.
+    ///
+    /// Inside something that scrolls there is room for all of its rows, and it builds only those
+    /// that can be seen there. That is what scrolls then, and it brings the cursor's row into view
+    /// when it is a [`crate::ScrollArea`].
+    pub fn fits_rows(mut self) -> Self {
+        self.fits = true;
         self
     }
     /// Whether the list shows the shared scrollbar (it does by default).
@@ -340,7 +373,8 @@ impl List {
         self.keep_cursor = true;
         self
     }
-    /// Called when a row is activated: Enter (once per press) or a click.
+    /// Called when a row is activated: Enter (once per press) or a click. A row that came to the
+    /// place of the one that was chosen, when that one went, is not activated before it is chosen.
     pub fn on_activate(
         mut self,
         handler: impl Fn(RowKey, usize, &mut Window, &mut App) + 'static,
@@ -393,6 +427,7 @@ impl RenderOnce for List {
             activate_on_click: self.activate_on_click,
             input: self.input,
             keep_cursor: self.keep_cursor,
+            fits: self.fits,
         };
         let locked = self.input == Input::None;
         let bar = self.scrollbar.then(|| {

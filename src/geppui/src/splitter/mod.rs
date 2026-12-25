@@ -30,6 +30,7 @@ use gpui::{
 
 pub use model::SplitSize;
 
+use crate::focus::ControlFocus;
 use crate::keymap::layout::splitter as keys;
 use crate::{Accessible, AutomationId, metrics};
 
@@ -104,7 +105,7 @@ pub struct Splitter {
     name: Option<SharedString>,
     steps: (f32, f32),
     thickness: f32,
-    focus: Option<FocusHandle>,
+    focus: Option<ControlFocus>,
     on_resize: Option<SizeHandler>,
     on_commit: Option<SizeHandler>,
     style: StyleRefinement,
@@ -151,8 +152,8 @@ impl Splitter {
         self
     }
     /// Uses a host-owned focus handle instead of the window's registered one for the id.
-    pub fn focus(mut self, handle: &FocusHandle) -> Self {
-        self.focus = Some(handle.clone());
+    pub fn focus(mut self, handle: impl Into<ControlFocus>) -> Self {
+        self.focus = Some(handle.into());
         self
     }
     /// Called with the new size whenever it changes.
@@ -279,7 +280,7 @@ impl RenderOnce for Splitter {
             .aria_min_numeric_value(f64::from(min))
             .aria_max_numeric_value(f64::from(max))
             .aria_numeric_value(f64::from(split.size()))
-            .track_focus(&focus)
+            .map(|el| crate::focus::track(el, &focus, window))
             .key_context(keys::CONTEXT)
             .on_action(
                 shared.key::<keys::Left>(Some(Axis::Horizontal), move |s| s.step(back * step)),

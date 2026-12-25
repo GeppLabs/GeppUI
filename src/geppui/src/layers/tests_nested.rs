@@ -441,8 +441,8 @@ fn a_press_outside_every_layer_still_closes_the_dialog(cx: &mut TestAppContext) 
     let (panel, field) = (view.bounds("ask"), view.bounds("choice"));
     let beside = point((panel.left() + field.left()) * 0.5, panel.center().y);
     for option in 0..12 {
-        let option = view.bounds(&format!("choice-option-{option}"));
-        assert!(!option.contains(&beside));
+        let option = format!("choice-option-{option}");
+        assert!(!view.exists(&option) || !view.bounds(&option).contains(&beside));
     }
     press(&mut view, beside);
     assert_eq!(log(&mut view), [""; 0]);

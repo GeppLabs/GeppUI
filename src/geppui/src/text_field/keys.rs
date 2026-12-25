@@ -99,12 +99,19 @@ impl TextField {
         }
     }
 
-    /// Copies the selection to the clipboard; `cut` then deletes it.
+    /// Copies the selection to the clipboard, as it is drawn where the program says how that is
+    /// ([`TextField::drawn_as`]); `cut` then deletes it.
     fn copy(&mut self, cut: bool, cx: &mut Context<Self>) {
         if self.selection.is_empty() {
             return;
         }
-        let text = self.text[self.selection.clone()].to_owned();
+        let text = match self.draw {
+            Some(_) => {
+                let drawn = self.drawn();
+                drawn[self.places(&self.selection, &drawn)].to_owned()
+            }
+            None => self.text[self.selection.clone()].to_owned(),
+        };
         cx.write_to_clipboard(ClipboardItem::new_string(text));
         if cut {
             self.replace(self.selection.clone(), "", cx);

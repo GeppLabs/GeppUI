@@ -19,9 +19,11 @@
 use std::collections::HashMap;
 
 use gpui::{
-    AnyWindowHandle, App, Entity, FocusHandle, SharedString, WeakFocusHandle, Window, WindowId,
+    AnyWindowHandle, App, Entity, FocusHandle, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, SharedString, Styled, WeakFocusHandle, Window, WindowId, canvas,
 };
 
+use crate::metrics;
 use crate::per_window::{installed, per_window};
 
 mod keep;
@@ -52,6 +54,49 @@ struct WindowFocus {
     sweep_due: bool,
     /// What keeps the window's keyboard ([`keep()`]).
     keeper: Option<Entity<keep::Keeper>>,
+    /// What had the focus when a frame last looked ([`look`]).
+    seen: Option<WeakFocusHandle>,
+    /// The keyboard put the focus there, and nothing brought it into view yet ([`arrived`]).
+    arrived: bool,
+}
+
+/// The focus handle that a program gives to a control: `&handle`, or, when the control is not a
+/// stop of Tab, `ControlFocus::from(&handle).tab_stop(false)`.
+#[derive(Clone, Debug)]
+pub struct ControlFocus {
+    handle: FocusHandle,
+    tab_stop: bool,
+}
+
+impl ControlFocus {
+    /// Whether Tab stops at the control, as it does by default. A control where it does not is
+    /// passed over from where it stands on screen; a press, or the program, still puts the focus
+    /// there. The control sets this on the handle at each frame, so it is said here and not with
+    /// [`FocusHandle::tab_stop`].
+    pub fn tab_stop(mut self, stop: bool) -> Self {
+        self.tab_stop = stop;
+        self
+    }
+
+    /// The handle, as the control tracks it.
+    fn tracked(self) -> FocusHandle {
+        self.handle.tab_stop(self.tab_stop)
+    }
+}
+
+impl From<FocusHandle> for ControlFocus {
+    fn from(handle: FocusHandle) -> Self {
+        Self {
+            handle,
+            tab_stop: true,
+        }
+    }
+}
+
+impl From<&FocusHandle> for ControlFocus {
+    fn from(handle: &FocusHandle) -> Self {
+        handle.clone().into()
+    }
 }
 
 /// One window's registry, held by value (it is `Copy`): for code that draws or handles
@@ -95,18 +140,73 @@ pub fn handle(id: impl Into<SharedString>, window: &Window, cx: &mut App) -> Foc
     handle
 }
 
-/// The handle a control tracks: the host's own `handle` when it passes one (made a tab
-/// stop), else the window's registered handle for `id` ([`handle`]).
+/// The handle a control tracks: the host's `own` when it passes one, else the window's registered
+/// handle for `id` ([`handle`]).
 pub fn control(
     id: impl Into<SharedString>,
-    own: Option<FocusHandle>,
+    own: Option<impl Into<ControlFocus>>,
     window: &Window,
     cx: &mut App,
 ) -> FocusHandle {
     match own {
-        Some(own) => own.tab_stop(true),
+        Some(own) => own.into().tracked(),
         None => handle(id, window, cx),
     }
+}
+
+/// Sees whether the focus went elsewhere since a frame last looked, and whether the keyboard took it
+/// there. What scrolls calls it at each frame, so that the focus is seen on what never asks too.
+pub(crate) fn look(window: &Window, cx: &mut App) {
+    let now = window.focused(cx).map(|focus| focus.downgrade());
+    let mut windows = per_window::<WindowFocus>(cx).borrow_mut();
+    let focus = windows
+        .entry(window.window_handle().window_id())
+        .or_default();
+    if focus.seen != now {
+        focus.arrived = now.is_some() && window.last_input_was_keyboard();
+        focus.seen = now;
+    }
+}
+
+/// Whether the keyboard has just put the focus on what tracks `own`: once for each time.
+pub(crate) fn arrived(own: &FocusHandle, window: &Window, cx: &mut App) -> bool {
+    look(window, cx);
+    let mut windows = per_window::<WindowFocus>(cx).borrow_mut();
+    let focus = windows.get_mut(&window.window_handle().window_id());
+    own.is_focused(window) && focus.is_some_and(|focus| std::mem::take(&mut focus.arrived))
+}
+
+/// `element` as one that has the focus of `own`: when the keyboard puts it there, what scrolls around
+/// the element brings it into view ([`crate::scroll`]).
+pub(crate) fn track<E>(element: E, own: &FocusHandle, window: &Window) -> E
+where
+    E: InteractiveElement + ParentElement,
+{
+    element
+        .track_focus(own)
+        .children(brings_into_view(own, window))
+}
+
+/// `element` as a control that is turned off: a press on it is its own, and nothing around it takes
+/// the focus by it or acts on it.
+pub(crate) fn takes_press<E: InteractiveElement>(element: E) -> E {
+    element.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+}
+
+/// A child of a control that tracks `own`, which shows nothing, for what [`track`] says.
+pub(crate) fn brings_into_view(
+    own: &FocusHandle,
+    window: &Window,
+) -> Option<impl IntoElement + use<>> {
+    /// Room for the ring around the control, CSS pixels from the inside of its border.
+    const RING: f32 = 4.0;
+    let own = own.is_focused(window).then(|| own.clone())?;
+    let ask = move |bounds: gpui::Bounds<gpui::Pixels>, window: &mut Window, cx: &mut App| {
+        if arrived(&own, window, cx) {
+            window.request_autoscroll(bounds.dilate(metrics(window, cx).px(RING)));
+        }
+    };
+    Some(canvas(ask, |_, (), _, _| ()).absolute().inset_0())
 }
 
 /// The id of the registered control that holds `window`'s focus.

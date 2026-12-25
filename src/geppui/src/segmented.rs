@@ -13,6 +13,9 @@
 //!   tooltip), a focus ring and Enter/Space activation; ←/→ move the focus between segments.
 //! - Geometry is computed from the shaped labels, so the pill, the labels and their copies
 //!   share one layout ([`layout`]).
+//! - It is as wide as its segments and no wider than the place it is in. With less room it scrolls
+//!   sideways, without a bar, and brings into view the segment that is chosen and the one that the
+//!   keyboard comes to. In a row with others, what it is put in says how much room it has.
 use std::rc::Rc;
 
 use gpui::{
@@ -20,14 +23,17 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, TextRun, Window, div, prelude::FluentBuilder,
 };
 
+use crate::focus::{self, ControlFocus};
 use crate::keymap::controls::segmented as segmented_keys;
 use crate::{
     Accessible, AutomationId, appearance,
     button::{hover_listener, hover_state, toggled},
     css_weight, icon, metrics,
     motion::{self, Transition},
-    pressable::tooltip,
+    pressable::{Caption, tooltip},
 };
+
+mod narrow;
 
 /// Track height (with its 1px border), padding and the gap between segments, in CSS px.
 pub const TRACK_HEIGHT: f32 = 26.0;
@@ -45,6 +51,8 @@ pub const ICON_SIZE: f32 = 14.0;
 pub const ICON_GAP: f32 = 6.0;
 const LABEL_SIZE: f32 = 12.0;
 const LABEL_WEIGHT: f32 = 600.0;
+/// The opacity of a segment that is off, or of the whole control: one of the two, never both.
+const DIMMED: f32 = 0.5;
 
 type SelectHandler = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
@@ -57,6 +65,8 @@ pub struct Segment {
     icon: Option<SharedString>,
     name: Option<SharedString>,
     italic: bool,
+    disabled: bool,
+    focus: Option<ControlFocus>,
 }
 
 impl Segment {
@@ -69,6 +79,8 @@ impl Segment {
             icon: None,
             name: None,
             italic: false,
+            disabled: false,
+            focus: None,
         }
     }
     /// A leading icon by asset name.
@@ -85,6 +97,38 @@ impl Segment {
     pub fn italic(mut self, italic: bool) -> Self {
         self.italic = italic;
         self
+    }
+    /// Whether nobody can choose it now: dimmed, and neither the focus nor a press goes to it.
+    /// The others still answer. Assistive technology is not told
+    /// ([`Accessible::accessible_disabled`]).
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+    /// Uses a host-owned focus handle instead of the window's registered one for the id.
+    pub fn focus(mut self, handle: impl Into<ControlFocus>) -> Self {
+        self.focus = Some(handle.into());
+        self
+    }
+
+    /// Its icon and its label in `color`: drawn in its place, and again in the pill over it.
+    fn content(&self, color: gpui::Hsla, m: crate::Metrics) -> impl IntoElement + use<> {
+        div()
+            .flex()
+            .items_center()
+            .gap(m.px(ICON_GAP))
+            .h_full()
+            .px(m.px(SEGMENT_PADDING))
+            .text_color(color)
+            .when_some(self.icon.clone(), |el, name| {
+                el.child(icon(&name, m).size(ICON_SIZE).color(color))
+            })
+            .child(
+                div()
+                    .whitespace_nowrap()
+                    .when(self.italic, |el| el.italic())
+                    .child(self.label.clone()),
+            )
     }
 }
 
@@ -209,6 +253,7 @@ pub struct SegmentedControl {
     label: Option<SharedString>,
     disabled: bool,
     disabled_tooltip: Option<SharedString>,
+    tooltip_caption: Option<SharedString>,
     on_select: Option<SelectHandler>,
 }
 
@@ -222,6 +267,7 @@ pub fn segmented(id: impl Into<SharedString>, segments: Vec<Segment>) -> Segment
         label: None,
         disabled: false,
         disabled_tooltip: None,
+        tooltip_caption: None,
         on_select: None,
     }
 }
@@ -244,7 +290,7 @@ impl SegmentedControl {
         self
     }
     /// Whether the control is disabled: dimmed, its segments not focusable and not
-    /// selectable.
+    /// selectable. Assistive technology is not told ([`Accessible::accessible_disabled`]).
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self
@@ -254,10 +300,25 @@ impl SegmentedControl {
         self.disabled_tooltip = Some(text.into());
         self
     }
+    /// A line above the text of each segment's tooltip that says whose it is
+    /// ([`crate::IconButton::tooltip_caption`]). The tooltip's automation id is that of its segment
+    /// with `-tooltip` after it.
+    pub fn tooltip_caption(mut self, caption: impl Into<SharedString>) -> Self {
+        self.tooltip_caption = Some(caption.into());
+        self
+    }
     /// Called with the activated segment's index (pointer, Enter or Space).
     pub fn on_select(mut self, handler: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
         self.on_select = Some(Rc::new(handler));
         self
+    }
+
+    /// The line above the text of `segment`'s tooltip.
+    fn caption(&self, segment: &Segment) -> Option<Caption> {
+        self.tooltip_caption.clone().map(|text| Caption {
+            owner: segment.id.clone(),
+            text,
+        })
     }
 }
 
@@ -334,48 +395,31 @@ impl RenderOnce for SegmentedControl {
         }
         let pressed = self.pressed.unwrap_or(self.selected);
         let selected_index = self.selected;
-        let focus: Vec<_> = self
+        let own: Vec<_> = self
             .segments
             .iter()
-            .map(|s| crate::focus::handle(&s.id, window, cx))
+            .map(|s| focus::control(&s.id, s.focus.clone(), window, cx))
             .collect();
         let ring = t.ring;
         let line = (LABEL_SIZE * 1.33).round();
-        let content = |seg: &Segment, color: gpui::Hsla| {
-            div()
-                .flex()
-                .items_center()
-                .gap(m.px(ICON_GAP))
-                .h_full()
-                .px(m.px(SEGMENT_PADDING))
-                .text_color(color)
-                .when_some(seg.icon.clone(), |el, name| {
-                    el.child(icon(&name, m).size(ICON_SIZE).color(color))
-                })
-                .child(
-                    div()
-                        .whitespace_nowrap()
-                        .when(seg.italic, |el| el.italic())
-                        .child(seg.label.clone()),
-                )
-        };
         let mut buttons = Vec::with_capacity(self.segments.len());
         for (i, seg) in self.segments.iter().enumerate() {
             let (x, w) = layout.segments[i];
             let (hover, hovered, _) = hover_state(&seg.id, window, cx);
-            let hovered = hovered && !self.disabled && selected_index != Some(i);
+            let off = self.disabled || seg.disabled;
+            let hovered = hovered && !off && selected_index != Some(i);
             let quiet = hover.read(cx).pressed;
             let name = seg.name.clone().unwrap_or_else(|| seg.label.clone());
             let color = if hovered { t.text } else { t.text_muted };
-            let handler = self.on_select.clone().filter(|_| !self.disabled);
+            let handler = self.on_select.clone().filter(|_| !off);
             buttons.push(
                 div()
                     .automation_id(seg.id.clone())
                     .accessible_role(gpui::Role::Button)
-                    .when(self.disabled, |el| el.accessible_disabled())
+                    .when(off, |el| focus::takes_press(el.accessible_disabled()))
                     .accessible_name(name.clone())
                     .accessible_toggled(toggled(pressed == Some(i)))
-                    .when(!self.disabled, |el| el.track_focus(&focus[i]))
+                    .when(!off, |el| focus::track(el, &own[i], window))
                     .focus_visible(move |s| {
                         s.shadow(vec![
                             gpui::BoxShadow::new(gpui::px(0.0), gpui::px(0.0), ring)
@@ -389,14 +433,17 @@ impl RenderOnce for SegmentedControl {
                     .h(m.px(SEGMENT_HEIGHT))
                     .rounded(m.px(7.0))
                     .when(hovered, |el| el.bg(t.chrome_hover))
-                    .when(!self.disabled, |el| el.cursor_pointer())
+                    .when(!off, |el| el.cursor_pointer())
+                    .when(seg.disabled && !self.disabled, |el| el.opacity(DIMMED))
                     .on_hover(hover_listener(hover.clone()))
                     .on_any_mouse_down(crate::button::press_listener(hover))
-                    .when(!quiet && !self.disabled, |el| el.tooltip(tooltip(name)))
+                    .when(!quiet && !off, |el| {
+                        el.tooltip(tooltip(name, self.caption(seg)))
+                    })
                     .when_some(handler, |el, handler| {
                         el.on_click(move |_, window, cx| handler(i, window, cx))
                     })
-                    .child(content(seg, color))
+                    .child(seg.content(color, m))
                     .into_any_element(),
             );
         }
@@ -428,7 +475,8 @@ impl RenderOnce for SegmentedControl {
                         .top_0()
                         .w(m.px(sw))
                         .h(m.px(SEGMENT_HEIGHT))
-                        .child(content(seg, t.accent))
+                        .when(seg.disabled && !self.disabled, |el| el.opacity(DIMMED))
+                        .child(seg.content(t.accent, m))
                 }))
                 .child(
                     div()
@@ -438,14 +486,21 @@ impl RenderOnce for SegmentedControl {
                         .border(m.border(1.0))
                         .border_color(t.accent_border),
                 )
+                .into_any_element()
         });
-        let keys = focus.clone();
+        let drawn = buttons.into_iter().chain(indicator).collect();
+        // The arrows pass over the segments that nobody can choose.
+        let keys: Vec<_> = std::iter::zip(&self.segments, &own)
+            .filter(|(segment, _)| !segment.disabled)
+            .map(|(_, handle)| handle.clone())
+            .collect();
         div()
             .automation_id(self.id.clone())
             .accessible_role(gpui::Role::Group)
             .when_some(self.label.clone(), |el, label| el.accessible_name(label))
             .relative()
             .flex_none()
+            .max_w_full()
             .w(m.px(layout.width + 2.0))
             .h(m.px(TRACK_HEIGHT))
             .rounded(m.px(9.0))
@@ -455,21 +510,27 @@ impl RenderOnce for SegmentedControl {
             .text_size(m.px(LABEL_SIZE))
             .line_height(m.px(line))
             .font_weight(css_weight(LABEL_WEIGHT))
-            .when(self.disabled, |el| el.opacity(0.5))
+            .when(self.disabled, |el| el.opacity(DIMMED))
             .when_some(
                 self.disabled_tooltip.clone().filter(|_| self.disabled),
-                |el, text| el.tooltip(tooltip(text)),
+                |el, text| el.tooltip(tooltip(text, None)),
             )
             .key_context(segmented_keys::CONTEXT)
             .on_action(steps::<segmented_keys::Previous>(&keys, -1))
             .on_action(steps::<segmented_keys::Next>(&keys, 1))
-            .children(buttons)
-            .children(indicator)
+            .children(narrow::in_room(
+                &self.id,
+                (layout.width, m),
+                selected,
+                drawn,
+                window,
+                cx,
+            ))
     }
 }
 
-/// A segment key that moves the focus `by` segments, wrapping around; with the focus on no
-/// segment the key goes on.
+/// A segment key that moves the focus `by` places in `segments`, wrapping around; with the focus on
+/// none of them the key goes on.
 fn steps<A: gpui::Action>(
     segments: &[gpui::FocusHandle],
     by: isize,
@@ -484,6 +545,11 @@ fn steps<A: gpui::Action>(
         window.focus(&segments[next], cx);
     }
 }
+
+#[cfg(test)]
+mod tests_narrow;
+#[cfg(test)]
+mod tests_off;
 
 #[cfg(test)]
 mod tests {

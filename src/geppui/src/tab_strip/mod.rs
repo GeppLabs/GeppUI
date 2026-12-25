@@ -19,7 +19,8 @@
 //!
 //! The pointer: a press on a tab activates it; dragging it beyond a few pixels shows where
 //! it would land (a line between two tabs) and releasing moves it there; a drag ends without
-//! a move when the button is found up. The tabs scroll sideways (the wheel turns them) and
+//! a move when the button is found up. Where the host moves no tab ([`TabStrip::on_move`]) none
+//! can be dragged. The tabs scroll sideways (the wheel turns them) and
 //! the active tab is scrolled into view whenever it becomes active or moves.
 //!
 //! Every tab is laid out in each frame: one `key` and one `title` per tab and one `render`
@@ -39,6 +40,7 @@ use gpui::{
     Window, div, prelude::FluentBuilder,
 };
 
+use crate::focus::ControlFocus;
 use crate::keymap::layout::tab_strip as keys;
 use crate::pressable::{FocusRing, pressable};
 use crate::{Accessible, AutomationId, icon, metrics};
@@ -156,7 +158,7 @@ pub struct TabStrip {
     items: Rc<dyn TabItems>,
     name: Option<SharedString>,
     height: f32,
-    focus: Option<FocusHandle>,
+    focus: Option<ControlFocus>,
     on_select: Option<TabHandler>,
     on_close: Option<TabHandler>,
     on_move: Option<MoveHandler>,
@@ -195,8 +197,8 @@ impl TabStrip {
         self
     }
     /// Uses a host-owned focus handle instead of the window's registered one for the id.
-    pub fn focus(mut self, handle: &FocusHandle) -> Self {
-        self.focus = Some(handle.clone());
+    pub fn focus(mut self, handle: impl Into<ControlFocus>) -> Self {
+        self.focus = Some(handle.into());
         self
     }
     /// Called when a tab becomes the active one (by pointer or key).
@@ -216,7 +218,7 @@ impl TabStrip {
         self
     }
     /// Called to move a tab from one index to another (a drag, or Ctrl+Shift with an arrow);
-    /// the host moves it in its own tabs.
+    /// the host moves it in its own tabs. Without this the tabs stay where they are.
     pub fn on_move(
         mut self,
         handler: impl Fn(TabKey, usize, usize, &mut Window, &mut App) + 'static,
@@ -383,7 +385,7 @@ impl RenderOnce for TabStrip {
             .automation_id(self.id.clone())
             .accessible_role(Role::TabList)
             .when_some(self.name.clone(), |el, name| el.accessible_name(name))
-            .track_focus(&focus)
+            .map(|el| crate::focus::track(el, &focus, window))
             .key_context(keys::CONTEXT)
             .on_action(shared.key::<keys::Previous>(|s, at, n, w, cx| {
                 s.select(at.map_or(0, |i| (i + n - 1) % n), w, cx)
@@ -466,7 +468,10 @@ impl TabStrip {
             .accessible(Role::Tab, self.items.title(index))
             .accessible_selected(tab.active)
             .accessible_position(index + 1, count)
-            .when(tab.active, |el| el.accessible_active_descendant())
+            // The focus is the strip's own, not that of something around it.
+            .when(tab.active && tab.focused, |el| {
+                el.accessible_active_descendant()
+            })
             .relative()
             .flex()
             .flex_none()
@@ -484,12 +489,14 @@ impl TabStrip {
             .when(tab.dragged, |el| el.opacity(0.6))
             .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, window, cx| {
                 window.focus(&press.focus, cx);
-                press.state.0.borrow_mut().drag = Some(Drag {
-                    key,
-                    from_x: f32::from(e.position.x),
-                    moved: false,
-                    gap: index,
-                });
+                if press.on_move.is_some() {
+                    press.state.0.borrow_mut().drag = Some(Drag {
+                        key,
+                        from_x: f32::from(e.position.x),
+                        moved: false,
+                        gap: index,
+                    });
+                }
                 press.select(index, window, cx);
             })
             .child(content)

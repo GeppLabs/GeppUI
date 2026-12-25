@@ -6,7 +6,11 @@
 //! - selection by pointer (drag, shift-click, double-click word) and by keyboard (arrows,
 //!   Ctrl for words, Home/End, Ctrl+A);
 //! - clipboard (Ctrl+C/X/V) and IME composition through GPUI's platform input handler;
-//! - a length cap in characters (Unicode scalar values).
+//! - a length cap in characters (Unicode scalar values), or in UTF-16 units
+//!   ([`TextField::max_units`]);
+//! - a text that the program did not write ([`TextField::drawn_as`]): it is held as it was given
+//!   and drawn otherwise;
+//! - a state in which nobody can write in it ([`TextField::set_disabled`]).
 //!
 //! UTF-16 offsets appear only at the platform input boundary (IME composition and the text
 //! ranges the platform asks for).
@@ -26,12 +30,16 @@ use gpui::{
 };
 
 mod keys;
+mod units;
 
 use crate::field_words::next_boundary;
+use crate::focus::{takes_press, track};
 
 pub use crate::field_words::{word_end, word_start};
 use crate::placed_line::PlacedLine;
 use crate::{Accessible, AutomationId, appearance, metrics};
+use units::{Cap, DEFAULT_MAX, across, offset_from_utf16, offset_to_utf16, one_line};
+pub use units::{boundary, clamp_insert, span};
 
 /// What a field reports to its owner.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,8 +63,10 @@ pub struct TextField {
     placeholder: SharedString,
     /// Accessible name (`aria-label`).
     label: Option<SharedString>,
-    /// The length cap in characters.
-    max_chars: Option<usize>,
+    cap: Cap,
+    /// How the text is drawn, when not as it is held: one character for each.
+    draw: Option<fn(&str) -> String>,
+    disabled: bool,
     size: f32,
     line_height: f32,
     weight: FontWeight,
@@ -73,6 +83,8 @@ pub struct TextField {
     /// The field's own undo and redo (`<input>` history): Ctrl+Z inside a field never
     /// reaches the host's shortcuts.
     undo: Vec<(String, Range<usize>)>,
+    /// The text and the selection from before what is being composed.
+    uncomposed: Option<(String, Range<usize>)>,
     redo: Vec<(String, Range<usize>)>,
     /// The last edit typed at the caret: the next one joins its undo step.
     typing: bool,
@@ -93,59 +105,6 @@ impl Focusable for TextField {
     }
 }
 
-/// `i` clamped to the text and rounded down to a character boundary. Indexes can come from
-/// the previous frame's layout or from the platform IME, so every stored offset passes here.
-pub fn boundary(text: &str, i: usize) -> usize {
-    let mut i = i.min(text.len());
-    while i > 0 && !text.is_char_boundary(i) {
-        i -= 1;
-    }
-    i
-}
-
-/// A forward, in-bounds, boundary-aligned range from two offsets in any order.
-pub fn span(text: &str, a: usize, b: usize) -> Range<usize> {
-    let (a, b) = (boundary(text, a), boundary(text, b));
-    a.min(b)..a.max(b)
-}
-
-/// A single line: line breaks become spaces, as in an HTML text input.
-fn one_line(text: &str) -> String {
-    text.replace(['\r', '\n', '\u{2028}', '\u{2029}'], " ")
-}
-
-/// Uncapped fields still stop at this many characters (a pasted megabyte would be
-/// reshaped on every caret blink).
-const DEFAULT_MAX: usize = 1024;
-
-fn utf16_len(text: &str) -> usize {
-    text.encode_utf16().count()
-}
-
-fn offset_to_utf16(text: &str, offset: usize) -> usize {
-    utf16_len(&text[..offset.min(text.len())])
-}
-
-fn offset_from_utf16(text: &str, utf16: usize) -> usize {
-    let mut count = 0;
-    for (i, c) in text.char_indices() {
-        if count >= utf16 {
-            return i;
-        }
-        count += c.len_utf16();
-    }
-    text.len()
-}
-
-/// Keeps as much of `insert` as fits in `max` characters next to `rest`.
-pub fn clamp_insert(rest: &str, insert: &str, max: Option<usize>) -> String {
-    let Some(max) = max else {
-        return insert.to_owned();
-    };
-    let room = max.saturating_sub(rest.chars().count());
-    insert.chars().take(room).collect()
-}
-
 impl TextField {
     /// An empty field whose automation id is `id`.
     pub fn new(id: impl Into<SharedString>, cx: &mut Context<Self>) -> Self {
@@ -158,7 +117,9 @@ impl TextField {
             marked: None,
             placeholder: SharedString::default(),
             label: None,
-            max_chars: Some(DEFAULT_MAX),
+            cap: Cap::Characters(DEFAULT_MAX),
+            draw: None,
+            disabled: false,
             size: 13.0,
             line_height: 20.0,
             weight: FontWeight::NORMAL,
@@ -171,6 +132,7 @@ impl TextField {
             #[cfg(test)]
             caret_shown: false,
             undo: Vec::new(),
+            uncomposed: None,
             redo: Vec::new(),
             typing: false,
             search: false,
@@ -198,7 +160,27 @@ impl TextField {
     /// The most characters (Unicode scalar values) the field holds: typing, pasting and
     /// setting the text stop there.
     pub fn max_length(mut self, max: usize) -> Self {
-        self.max_chars = Some(max);
+        self.cap = Cap::Characters(max);
+        self
+    }
+    /// The most UTF-16 units the field holds, instead of a number of characters: for a text whose
+    /// limit is counted so where it goes.
+    pub fn max_units(mut self, max: usize) -> Self {
+        self.cap = Cap::Units(max);
+        self
+    }
+    /// For a text that the program did not write: what [`TextField::set_text`] gives is held as it
+    /// is, line breaks and what cannot be seen included, up to the most the field holds
+    /// ([`TextField::max_length`]; 1,024 characters when nothing else is said), and `draw` says what
+    /// is drawn and announced of it. `draw` gives one character for each character, in its place,
+    /// since the caret and the selection go by them. A line break that it leaves is a space where
+    /// the text is drawn: a field is one line. What the person types or pastes is one line too, as
+    /// in any field, and what they copy or cut is what is drawn.
+    ///
+    /// It is not for a secret: [`TextField::text`] and the undo steps hold the text as it is, and
+    /// what is drawn is announced and copied like any other.
+    pub fn drawn_as(mut self, draw: fn(&str) -> String) -> Self {
+        self.draw = Some(draw);
         self
     }
     /// Font size and line height in CSS pixels.
@@ -226,9 +208,44 @@ impl TextField {
         self.label = Some(label);
         self.placeholder = placeholder.into();
     }
-    /// Replaces the text programmatically (no [`TextFieldEvent::Changed`]); caret at the end.
+    /// Whether nobody can write in it.
+    pub fn is_disabled(&self) -> bool {
+        self.disabled
+    }
+    /// Whether nobody can write in it now: dimmed, and neither the focus nor a press goes to it.
+    /// What was written stays, and the program can still change it. A word that was being composed
+    /// ends as if the person had ended it: it is an undo step, what is past the most the field holds
+    /// is cut, and [`TextFieldEvent::Changed`] tells it. Assistive technology is not told that the
+    /// field is off ([`Accessible::accessible_disabled`]).
+    pub fn set_disabled(&mut self, disabled: bool, cx: &mut Context<Self>) {
+        if self.disabled == disabled {
+            return;
+        }
+        self.disabled = disabled;
+        self.end_composition(cx);
+        self.selecting = false;
+        self.typing = false;
+        cx.notify();
+    }
+    /// Where a range of the text held is in `drawn`, the text as it is drawn.
+    fn places(&self, range: &Range<usize>, drawn: &str) -> Range<usize> {
+        across(&self.text, drawn, range.start)..across(&self.text, drawn, range.end)
+    }
+
+    /// The text as it is drawn, one line: what would turn the text after it is a mark in it.
+    fn drawn(&self) -> SharedString {
+        crate::own_order(match self.draw {
+            Some(draw) => one_line(&draw(&self.text)),
+            None => self.text.clone(),
+        })
+    }
+    /// Replaces the text programmatically (no [`TextFieldEvent::Changed`]); caret at the end. Line
+    /// breaks become spaces, but in a field that is [`TextField::drawn_as`] something else.
     pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
-        self.text = clamp_insert("", &one_line(text), self.max_chars);
+        self.text = match self.draw {
+            Some(_) => self.cap.fit("", text),
+            None => self.cap.fit("", &one_line(text)),
+        };
         self.selection = self.text.len()..self.text.len();
         self.reversed = false;
         self.marked = None;
@@ -249,9 +266,13 @@ impl TextField {
         self.focus.is_focused(window)
     }
 
-    /// The automation id the field was created with.
+    /// Its automation id.
     pub fn id(&self) -> &SharedString {
         &self.id
+    }
+    /// Gives it another automation id, for a host whose ids follow what it shows.
+    pub fn set_id(&mut self, id: impl Into<SharedString>) {
+        self.id = id.into();
     }
 
     /// Whether the last frame drew the caret.
@@ -309,16 +330,27 @@ impl TextField {
         self.touch(cx);
     }
 
+    /// What is being composed stays, as if the person had ended it: the cap and an undo step.
+    fn end_composition(&mut self, cx: &mut Context<Self>) {
+        if let Some(marked) = self.marked.clone() {
+            let composed = self.text[marked.clone()].to_owned();
+            self.replace(marked, &composed, cx);
+        }
+    }
+
     fn replace(&mut self, range: Range<usize>, insert: &str, cx: &mut Context<Self>) {
         let range = span(&self.text, range.start, range.end);
         let insert = one_line(insert);
         let rest = format!("{}{}", &self.text[..range.start], &self.text[range.end..]);
-        let insert = clamp_insert(&rest, &insert, self.max_chars);
+        let insert = self.cap.fit(&rest, &insert);
         let typed = range.is_empty() && !insert.is_empty();
         if (!insert.is_empty() || !range.is_empty())
             && !(typed && self.typing && range.start == self.head())
         {
-            self.undo.push((self.text.clone(), self.selection.clone()));
+            // What was being composed goes with its word: the step is the text before both.
+            let before = self.uncomposed.take().filter(|_| self.marked.is_some());
+            let before = before.unwrap_or_else(|| (self.text.clone(), self.selection.clone()));
+            self.undo.push(before);
             if self.undo.len() > UNDO_LIMIT {
                 self.undo.remove(0);
             }
@@ -371,7 +403,7 @@ impl TextField {
             return 0;
         }
         let x = position.x - bounds.origin.x + self.scroll;
-        boundary(&self.text, line.closest_index_for_x(x))
+        across(&line.text, &self.text, line.closest_index_for_x(x))
     }
 
     fn on_mouse_down(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -444,8 +476,8 @@ impl EntityInputHandler for TextField {
             .map(|r| offset_to_utf16(&self.text, r.start)..offset_to_utf16(&self.text, r.end))
     }
 
-    fn unmark_text(&mut self, _: &mut Window, _: &mut Context<Self>) {
-        self.marked = None;
+    fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.end_composition(cx);
     }
 
     fn replace_text_in_range(
@@ -476,6 +508,9 @@ impl EntityInputHandler for TextField {
             .unwrap_or(self.selection.clone());
         let range = span(&self.text, range.start, range.end);
         let new_text = &one_line(new_text);
+        if self.marked.is_none() {
+            self.uncomposed = Some((self.text.clone(), self.selection.clone()));
+        }
         // Composition text is not clamped until it is committed.
         self.text = format!(
             "{}{new_text}{}",
@@ -507,8 +542,11 @@ impl EntityInputHandler for TextField {
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
         let line = self.line.as_ref()?;
-        let start = line.x_for_index(offset_from_utf16(&self.text, range.start));
-        let end = line.x_for_index(offset_from_utf16(&self.text, range.end));
+        let x = |units| {
+            let at = offset_from_utf16(&self.text, units);
+            line.x_for_index(across(&self.text, &line.text, at))
+        };
+        let (start, end) = (x(range.start), x(range.end));
         Some(Bounds::from_corners(
             point(bounds.left() + start.min(end) - self.scroll, bounds.top()),
             point(
@@ -531,7 +569,7 @@ impl EntityInputHandler for TextField {
 
 impl Render for TextField {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let focused = self.focus.is_focused(window);
+        let focused = self.focus.is_focused(window) && !self.disabled;
         // The focus arriving restarts the blink with a visible caret.
         self.blink.render(focused, window, cx);
         self.focused = focused;
@@ -539,23 +577,28 @@ impl Render for TextField {
             .automation_id(self.id.clone())
             .accessible_role(gpui::Role::TextInput)
             .when_some(self.label.clone(), |el, label| el.accessible_name(label))
-            .aria_value(SharedString::from(self.text.clone()))
+            .aria_value(self.drawn())
             .when(!self.placeholder.is_empty(), |el| {
                 el.aria_placeholder(self.placeholder.clone())
             })
-            .track_focus(&self.focus)
-            .key_context(crate::keymap::text_field::CONTEXT)
-            .map(|el| Self::on_actions(el, cx))
             .w_full()
-            .cursor_text()
-            .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
-            .on_mouse_move(cx.listener(Self::on_mouse_move))
-            .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
+            .when(self.disabled, |el| {
+                takes_press(el.accessible_disabled().opacity(0.5))
+            })
+            .when(!self.disabled, |el| {
+                track(el, &self.focus, window)
+                    .key_context(crate::keymap::text_field::CONTEXT)
+                    .map(|el| Self::on_actions(el, cx))
+                    .cursor_text()
+                    .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+                    .on_mouse_move(cx.listener(Self::on_mouse_move))
+                    .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
+                    .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
+            })
             .when(!self.search, |el| el.child(TextLine { field: cx.entity() }))
             .when(self.search, |el| {
                 let m = metrics(window, cx);
-                let shown = !self.text.is_empty() && (focused || self.hovered);
+                let shown = !self.text.is_empty() && !self.disabled && (focused || self.hovered);
                 let dark = crate::theme(cx).brightness == crate::Brightness::Dark;
                 el.on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                     if this.hovered != *hovered {
@@ -651,12 +694,12 @@ impl Element for TextLine {
         let (shown, color): (SharedString, _) = if empty {
             (field.placeholder.clone(), t.text_muted)
         } else {
-            (crate::own_order(field.text.clone()), t.text)
+            (field.drawn(), t.text)
         };
         // Runs split at the selection (the Windows highlight: white on the system
         // blue, only while focused) and at the IME composition (underlined).
-        let selected = (field.focused && !empty).then(|| field.selection.clone());
-        let marked = field.marked.clone().filter(|_| !empty);
+        let selected = (field.focused && !empty).then(|| field.places(&field.selection, &shown));
+        let marked = field.marked.as_ref().map(|own| field.places(own, &shown));
         let mut cuts = vec![0, shown.len()];
         for r in selected.iter().chain(marked.iter()) {
             cuts.extend([r.start, r.end]);
@@ -690,12 +733,12 @@ impl Element for TextLine {
             .collect();
         let line = window
             .text_system()
-            .shape_line(shown, m.px(field.size), &runs, None);
+            .shape_line(shown.clone(), m.px(field.size), &runs, None);
         let line = PlacedLine::new(line, &runs);
         let caret_x = if empty {
             px(0.0)
         } else {
-            line.x_for_index(field.head())
+            line.x_for_index(across(&field.text, &shown, field.head()))
         };
         // Keep the caret inside the visible width.
         let width = bounds.size.width;
@@ -711,7 +754,7 @@ impl Element for TextLine {
         let origin = point(bounds.left() - scroll, bounds.top());
         let mut selection = Vec::new();
         if field.focused && !field.selection.is_empty() && !empty {
-            line.each_place(field.selection.clone(), |place| {
+            line.each_place(field.places(&field.selection, &shown), |place| {
                 selection.push(Bounds::from_corners(
                     point(origin.x + place.start, bounds.top()),
                     point(origin.x + place.end, bounds.bottom()),
@@ -752,12 +795,12 @@ impl Element for TextLine {
         cx: &mut App,
     ) {
         let t = crate::theme(cx);
-        let focus = self.field.read(cx).focus.clone();
-        window.handle_input(
-            &focus,
-            ElementInputHandler::new(bounds, self.field.clone()),
-            cx,
-        );
+        let field = self.field.read(cx);
+        let (focus, disabled) = (field.focus.clone(), field.disabled);
+        if !disabled {
+            let input = ElementInputHandler::new(bounds, self.field.clone());
+            window.handle_input(&focus, input, cx);
+        }
         let line_height = bounds.size.height;
         window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
             for selection in &prepared.selection {
@@ -779,32 +822,8 @@ impl Element for TextLine {
 
 #[cfg(test)]
 mod tests_blink;
+#[cfg(test)]
+mod tests_held;
 
 #[cfg(test)]
 mod tests_order;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn word_motion_and_length_cap() {
-        let text = "Our  façade of glass";
-        assert_eq!(word_end(text, 0), 3);
-        assert_eq!(word_end(text, 3), 12);
-        assert_eq!(word_start(text, text.len()), 16);
-        assert_eq!(word_start(text, 5), 0);
-        assert_eq!(clamp_insert("abc", "defg", Some(5)), "de");
-        // The cap counts characters, whatever their UTF-16 length.
-        assert_eq!(clamp_insert("", "😀😀😀", Some(2)), "😀😀");
-        assert_eq!(clamp_insert("é", "e\u{301}x", Some(3)), "e\u{301}");
-        assert_eq!(clamp_insert("x", "yz", None), "yz");
-        assert_eq!(offset_from_utf16("a😀b", 3), 5);
-        assert_eq!(offset_to_utf16("a😀b", 5), 3);
-        // Offsets from a stale layout or the IME never split a character.
-        assert_eq!(boundary("aé", 2), 1);
-        assert_eq!(boundary("aé", 9), 3);
-        assert_eq!(span("abcé", 4, 1), 1..3);
-        assert_eq!(one_line("a\r\nb"), "a  b");
-    }
-}

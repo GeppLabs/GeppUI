@@ -1,10 +1,10 @@
 //! The component in a test window, driven by automation id: frames through the consumer's
 //! content, edit mode, element ids, and pointer gestures whose results are the pure
 //! engine's.
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, rc::Rc, time::Duration};
 
-use geppui::Rect;
 use geppui::testing::ViewTest;
+use geppui::{AutomationId, Rect};
 use geppui_board::{
     Area, Arrangement, Bounds, Direction, Document, Gesture, Inset, Pickup, Placement, Pointer,
     Refusal, Size, Status, Surface, Transaction, Widget,
@@ -314,6 +314,11 @@ impl Render for Host {
         let frames = self.model.frames();
         let port = self.areas[0].port;
         let scene = scene_of(&self.areas, cx);
+        self.view.settle(scene.now);
+        if self.view.animating(scene.now) {
+            window.request_animation_frame();
+        }
+        let busy = self.view.busy().then(|| div().automation_id("busy"));
         let shown = self
             .view
             .frames(0, &scene, &frames, &mut content, window, cx);
@@ -351,6 +356,7 @@ impl Render for Host {
             )
             .children(overlays.under)
             .children(overlays.over)
+            .children(busy)
     }
 }
 
@@ -437,6 +443,49 @@ fn a_snapped_move_names_its_guides(cx: &mut TestAppContext) {
         announced,
         Some(crate::Announcement::Moved { rect, .. }) if rect.y == 0.0 && rect.x == a.x as f32
     ));
+}
+
+/// Presses `id` with the pointer, moves it by `by` and holds it there until the picture has come to
+/// it. Returns where it is.
+fn hold(view: &mut ViewTest<Host>, id: &str, by: (f32, f32)) -> gpui::Point<gpui::Pixels> {
+    let from = view.bounds(id).center();
+    let held = from + gpui::point(px(by.0), px(by.1));
+    let none = gpui::Modifiers::none();
+    view.cx().simulate_mouse_down(from, MouseButton::Left, none);
+    view.cx().simulate_mouse_move(held, MouseButton::Left, none);
+    view.advance(Duration::from_millis(500));
+    assert!(view.read(|host, _| host.view.drag.as_ref().is_some_and(|g| g.lifted)));
+    held
+}
+
+/// The window is at rest, and nothing draws it again.
+fn at_rest(view: &mut ViewTest<Host>) {
+    view.assert_quiet();
+    let renders = view.read(|host, _| host.renders);
+    view.settle();
+    assert_eq!(view.read(|host, _| host.renders), renders);
+}
+
+#[gpui::test]
+fn a_resize_held_still_draws_nothing(cx: &mut TestAppContext) {
+    let mut view = ViewTest::open(cx, (640.0, 400.0), |_, _| Host::new());
+    hold(&mut view, "board-resize-a-se", (30.0, 20.0));
+    at_rest(&mut view);
+}
+
+/// The area under the held widget is offered no more, so that its highlight is not drawn: it does
+/// not keep the window drawing.
+#[gpui::test]
+fn a_move_held_over_an_area_that_is_not_offered_draws_nothing(cx: &mut TestAppContext) {
+    let mut view = ViewTest::open(cx, (640.0, 400.0), |_, _| Host::new());
+    let held = hold(&mut view, "board-heading-a", (30.0, 20.0));
+    at_rest(&mut view);
+    view.update(|host, _, _| host.view.set_zones(Vec::new()));
+    let on = held + gpui::point(px(1.0), px(0.0));
+    view.cx()
+        .simulate_mouse_move(on, MouseButton::Left, gpui::Modifiers::none());
+    assert_eq!(view.read(|host, _| host.view.zones.over()), None);
+    at_rest(&mut view);
 }
 
 /// The draft's placements.
@@ -538,4 +587,23 @@ fn escape_cancels_a_held_key_and_a_key_that_changes_nothing_draws_nothing(cx: &m
         view.read(|host, _| host.model.tx.can_undo()),
         "the move was recorded"
     );
+}
+
+/// The grip loses the focus while its key is down, and the consumer draws the end of the gesture:
+/// nothing else asks for a frame.
+#[gpui::test]
+fn the_end_of_a_gesture_that_lost_the_focus_is_drawn(cx: &mut TestAppContext) {
+    let mut view = ViewTest::open(cx, (640.0, 400.0), |_, _| Host::new());
+    view.activate();
+    focus_grip(&mut view);
+    assert!(!view.exists("busy"));
+    let down = gpui::Keystroke::parse("down").expect("a keystroke");
+    view.cx()
+        .update(|window, cx| window.dispatch_keystroke(down, cx));
+    view.settle();
+    assert!(view.exists("busy"));
+    view.cx().update(|window, cx| window.blur(cx));
+    assert!(!view.read(|host, _| host.view.busy()), "it ended");
+    assert!(!view.exists("busy"), "and the window shows it");
+    assert!(view.read(|host, _| host.model.tx.can_undo()));
 }

@@ -45,6 +45,7 @@ use gpui::{
     prelude::FluentBuilder, px,
 };
 
+use crate::focus::{self, ControlFocus};
 use crate::keymap::controls::pressable as keys;
 use crate::{Accessible, AutomationId, appearance, metrics, motion, motion::Transition};
 
@@ -196,8 +197,21 @@ pub fn drag_over_listener(
     }
 }
 
+/// The most width of a tooltip with a caption, in CSS pixels.
+const CAPTIONED: f32 = 320.0;
+
 struct TooltipView {
     text: SharedString,
+    /// Whose the text is, when the program did not write it.
+    caption: Option<Caption>,
+}
+
+/// The line above a tooltip's text that says whose the text is.
+#[derive(Clone)]
+pub(crate) struct Caption {
+    /// The id of the element that has the tooltip.
+    pub owner: SharedString,
+    pub text: SharedString,
 }
 
 impl Render for TooltipView {
@@ -216,19 +230,44 @@ impl Render for TooltipView {
             .bg(t.elevated)
             .text_color(t.text)
             .shadow(vec![m.shadow(t.shadow_popover)])
-            .child(self.text.clone())
+            .map(|el| match self.caption.clone() {
+                None => el.child(self.text.clone()).into_any_element(),
+                Some(caption) => el
+                    .automation_id(format!("{}-tooltip", caption.owner))
+                    .flex()
+                    .flex_col()
+                    .max_w(m.px(CAPTIONED))
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(m.px(10.0))
+                            .line_height(m.px(14.0))
+                            .text_color(t.text_muted)
+                            .child(caption.text),
+                    )
+                    .child(div().truncate().child(self.text.clone()))
+                    .into_any_element(),
+            })
     }
 }
 
 /// The GeppUI tooltip view, for hosts that attach tooltips to their own elements.
 pub fn tooltip_view(text: impl Into<SharedString>, cx: &mut App) -> AnyView {
     let text = text.into();
-    cx.new(|_| TooltipView { text }).into()
+    let caption = None;
+    cx.new(|_| TooltipView { text, caption }).into()
 }
 
-/// The tooltip builder of `text`, for `.tooltip(...)`.
-pub(crate) fn tooltip(text: SharedString) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
-    move |_, cx| cx.new(|_| TooltipView { text: text.clone() }).into()
+/// The tooltip builder of `text`, under a line that says whose it is when there is one, for
+/// `.tooltip(...)`.
+pub(crate) fn tooltip(
+    text: SharedString,
+    caption: Option<Caption>,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    move |_, cx| {
+        let (text, caption) = (text.clone(), caption.clone());
+        cx.new(|_| TooltipView { text, caption }).into()
+    }
 }
 
 /// The keyboard focus look of a pressable element.
@@ -271,10 +310,11 @@ pub struct Pressable {
     name: Option<SharedString>,
     description: Option<SharedString>,
     tooltip: Option<SharedString>,
+    tooltip_caption: Option<SharedString>,
     disabled: bool,
     dimmed: Option<f32>,
     focusable: bool,
-    focus: Option<FocusHandle>,
+    focus: Option<ControlFocus>,
     ring: FocusRing,
     focus_style: Option<FocusStyle>,
     hover_style: Option<FocusStyle>,
@@ -296,6 +336,7 @@ pub fn pressable(id: impl Into<SharedString>) -> Pressable {
         name: None,
         description: None,
         tooltip: None,
+        tooltip_caption: None,
         disabled: false,
         dimmed: Some(0.5),
         focusable: true,
@@ -366,6 +407,14 @@ impl Pressable {
         self.tooltip = text;
         self
     }
+    /// A line above the tooltip's text that says whose the text is, when there is one, for a text
+    /// that the program did not write. The tooltip is then at most 320px wide, and each of its
+    /// texts is one line, cut at its end. Its automation id is that of the element with `-tooltip`
+    /// after it.
+    pub fn tooltip_caption(mut self, caption: Option<SharedString>) -> Self {
+        self.tooltip_caption = caption;
+        self
+    }
     /// Whether the element is disabled: dimmed, not focusable, not clickable and without a
     /// tooltip; reported as disabled.
     pub fn disabled(mut self, disabled: bool) -> Self {
@@ -387,8 +436,8 @@ impl Pressable {
     }
     /// Uses a host-owned focus handle (to move focus to this element programmatically)
     /// instead of the window's registered one.
-    pub fn focus(mut self, handle: Option<FocusHandle>) -> Self {
-        self.focus = handle;
+    pub fn focus(mut self, handle: Option<impl Into<ControlFocus>>) -> Self {
+        self.focus = handle.map(Into::into);
         self
     }
     /// The keyboard focus ring.
@@ -463,7 +512,7 @@ impl Pressable {
             state.progress = *progress;
             state.pressed = hover.read(cx).pressed;
         }
-        let focus = crate::focus::control(&self.id, self.focus.clone(), window, cx);
+        let own = focus::control(&self.id, self.focus.clone(), window, cx);
         let ring_color = crate::theme(cx).ring;
         let focus_look: Option<FocusStyle> = match (self.focus_style, self.ring) {
             (Some(style), _) => Some(style),
@@ -478,7 +527,7 @@ impl Pressable {
         let element = self
             .base
             .accessible_role(self.role)
-            .when(disabled, |el| el.accessible_disabled())
+            .when(disabled, |el| focus::takes_press(el.accessible_disabled()))
             .when_some(self.name, |el, name| el.accessible_name(name))
             .when_some(self.description, |el, description| {
                 el.accessible_description(description)
@@ -490,7 +539,7 @@ impl Pressable {
             .when_some(self.expanded, |el, expanded| {
                 el.accessible_expanded(expanded)
             })
-            .when(focusable, |el| el.track_focus(&focus))
+            .when(focusable, |el| focus::track(el, &own, window))
             .when_some(focus_look, |el, style| el.focus_visible(style))
             .when_some(self.dimmed.filter(|_| disabled), |el, opacity| {
                 el.opacity(opacity)
@@ -506,7 +555,13 @@ impl Pressable {
             })
             .when_some(
                 self.tooltip.filter(|_| !state.pressed && !disabled),
-                |el, text| el.tooltip(tooltip(text)),
+                |el, text| {
+                    let caption = self.tooltip_caption.map(|text| Caption {
+                        owner: self.id.clone(),
+                        text,
+                    });
+                    el.tooltip(tooltip(text, caption))
+                },
             )
             .when_some(handler, |el, handler| {
                 let pointer = handler.clone();
@@ -519,8 +574,8 @@ impl Pressable {
                 .when(focusable, |el| {
                     let asked = Rc::new(Cell::new(false));
                     el.key_context(keys::CONTEXT)
-                        .on_action(ask(focus.clone(), asked.clone()))
-                        .on_key_down(activate(focus.clone(), asked, handler))
+                        .on_action(ask(own.clone(), asked.clone()))
+                        .on_key_down(activate(own.clone(), asked, handler))
                 })
             });
         (element, state)

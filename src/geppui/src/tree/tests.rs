@@ -238,14 +238,16 @@ fn the_pointer_unfolds_and_enter_activates_a_leaf_once(cx: &mut TestAppContext) 
     let mut view = open(cx, 50, 10);
     // A double click on a node with children folds or unfolds it.
     let at = view.bounds("files-row-1").center();
-    view.cx().simulate_event(gpui::MouseDownEvent {
-        button: MouseButton::Left,
-        position: at,
-        modifiers: Modifiers::none(),
-        click_count: 2,
-        first_mouse: false,
-    });
-    view.settle();
+    for clicks in [1, 2] {
+        view.cx().simulate_event(gpui::MouseDownEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers: Modifiers::none(),
+            click_count: clicks,
+            first_mouse: false,
+        });
+        view.settle();
+    }
     assert!(view.read(|h, _| h.state.is_expanded(1)));
     view.press("down down");
     assert_eq!(cursor(&view), Some((CHILD + 1, 2)));

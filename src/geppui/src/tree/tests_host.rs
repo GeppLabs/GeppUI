@@ -313,8 +313,9 @@ fn the_host_hears_every_fold_and_unfold(cx: &mut TestAppContext) {
     triangle(&mut view, 2);
     assert_eq!(heard(&view), vec![(2, true), (2, false)], "the triangle");
     view.press("enter enter");
-    press_at(&mut view, "files-row-3", 2);
-    press_at(&mut view, "files-row-3", 2);
+    for clicks in [1, 2, 1, 2] {
+        press_at(&mut view, "files-row-3", clicks);
+    }
     assert_eq!(
         heard(&view),
         vec![(1, true), (1, false), (3, true), (3, false)],

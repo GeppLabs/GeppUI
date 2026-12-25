@@ -6,7 +6,7 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, App, Context, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
     Modifiers, MouseButton, ParentElement, Render, Role, SharedString, Styled, TestAppContext,
-    Window, div, point, px,
+    Window, div, point, prelude::FluentBuilder, px,
 };
 
 use super::{TabItems, TabKey, TabState, TabStripState, tab_strip};
@@ -67,6 +67,8 @@ struct Host {
     tabs: Rc<Tabs>,
     heard: Rc<RefCell<Vec<String>>>,
     renders: Rc<Cell<usize>>,
+    /// Whether its tabs can be moved.
+    moves: bool,
 }
 
 impl Render for Host {
@@ -98,11 +100,13 @@ impl Render for Host {
                         let next = tabs.keys.borrow().get(index.saturating_sub(1)).copied();
                         state.set_active(next);
                     })
-                    .on_move(move |key, from, to, _, _| {
-                        moved.borrow_mut().push(format!("move {key} {from} {to}"));
-                        let mut keys = tabs2.keys.borrow_mut();
-                        let key = keys.remove(from);
-                        keys.insert(to, key);
+                    .when(self.moves, |strip| {
+                        strip.on_move(move |key, from, to, _, _| {
+                            moved.borrow_mut().push(format!("move {key} {from} {to}"));
+                            let mut keys = tabs2.keys.borrow_mut();
+                            let key = keys.remove(from);
+                            keys.insert(to, key);
+                        })
                     })
                     .w(px(400.0)),
             )
@@ -121,6 +125,7 @@ fn open(cx: &mut TestAppContext, count: u64) -> ViewTest<Host> {
             tabs: Tabs::new(count),
             heard: Rc::default(),
             renders: Rc::default(),
+            moves: true,
         }
     })
 }
@@ -295,6 +300,22 @@ fn a_drag_shows_where_the_tab_lands_and_moves_it_there(cx: &mut TestAppContext) 
     // A press that hardly moves is a press, not a drag.
     drag(&mut view, 3, 2.0);
     assert_eq!(view.read(|h, _| h.state.dragging()), None);
+}
+
+#[gpui::test]
+fn a_strip_whose_tabs_stay_shows_no_drag(cx: &mut TestAppContext) {
+    let mut view = open(cx, 5);
+    view.update(|h, _, cx| {
+        h.moves = false;
+        cx.notify();
+    });
+    let to = drag(&mut view, 1, 150.0);
+    assert_eq!(view.read(|h, _| h.state.dragging()), None);
+    view.cx()
+        .simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    view.press("ctrl-shift-right");
+    assert_eq!(keys(&view), vec![0, 1, 2, 3, 4]);
+    assert_eq!(heard(&view), ["select 1"], "the press chose it");
 }
 
 #[gpui::test]

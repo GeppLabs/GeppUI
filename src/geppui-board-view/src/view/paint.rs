@@ -181,18 +181,17 @@ impl<A: Copy + PartialEq> BoardView<A> {
         let (m, now) = (scene.m, scene.now);
         let t = geppui::theme(cx);
         let mut out = Overlays::default();
-        if let Some(g) = self.drag.as_ref() {
-            if g.lifted && g.kind == DragKind::Move {
-                out.under
-                    .push(render::origin(m, &t, g.origin).into_any_element());
-            }
-            if g.lifted && !g.resizing() {
-                for a in g.zones.clone() {
-                    let over = self.zones.sample(a, now);
-                    let zone = render::drop_zone(m, &t, scene.port(a), over);
-                    out.under.push(zone.into_any_element());
-                }
-            }
+        if let Some(g) = self.drag.as_ref()
+            && g.lifted
+            && g.kind == DragKind::Move
+        {
+            let origin = render::origin(m, &t, g.origin);
+            out.under.push(origin.into_any_element());
+        }
+        for a in self.highlighted().to_vec() {
+            let over = self.zones.sample(a, now);
+            let zone = render::drop_zone(m, &t, scene.port(a), over);
+            out.under.push(zone.into_any_element());
         }
         if let Some(g) = self.drag.as_ref()
             && let Some(area) = g.area

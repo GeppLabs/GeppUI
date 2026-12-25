@@ -1606,7 +1606,7 @@ impl Render for CodeEditor {
             .accessible_role(gpui::Role::MultilineTextInput)
             .when_some(self.label.clone(), |el, label| el.accessible_name(label))
             .aria_value(self.accessible_line())
-            .track_focus(&self.focus)
+            .map(|el| crate::focus::track(el, &self.focus, window))
             .key_context(self.key_context())
             .map(|el| Self::editor_actions(el, cx))
             .size_full()

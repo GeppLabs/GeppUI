@@ -46,7 +46,8 @@ pub mod list {
             Toggle,
             /// Every row selected (several rows).
             SelectAll,
-            /// Activates the cursor's row, once per press.
+            /// Activates the cursor's row, or selects it when it took the place of the one that
+            /// went, once per press.
             Activate,
         ]
     );

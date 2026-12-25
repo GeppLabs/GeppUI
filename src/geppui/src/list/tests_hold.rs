@@ -268,7 +268,9 @@ fn a_cursor_set_before_the_first_frame_follows_its_row_too(cx: &mut TestAppConte
             }
         });
         let s = state(&view);
-        assert_eq!((s.cursor(), s.selected()), (Some(cursor), vec![cursor.0]));
+        // The row that came to the place of the one that went was not chosen.
+        let chosen: &[RowKey] = if gone == 500 { &[] } else { &[500] };
+        assert_eq!((s.cursor(), &*s.selected()), (Some(cursor), chosen));
         assert_eq!(below_the_top(&mut view, cursor.0), px(180.0));
     }
 }

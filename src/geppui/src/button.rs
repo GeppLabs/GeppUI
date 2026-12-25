@@ -4,10 +4,11 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, ClickEvent, FocusHandle, Hsla, InteractiveElement, IntoElement, ParentElement, RenderOnce,
+    App, ClickEvent, Hsla, InteractiveElement, IntoElement, ParentElement, RenderOnce,
     SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder,
 };
 
+use crate::focus::ControlFocus;
 use crate::pressable::{ClickHandler, FocusRing, pressable, tooltip};
 pub use crate::pressable::{
     HoverState, drag_over_listener, hover_listener, hover_state, press_listener, tooltip_view,
@@ -69,7 +70,7 @@ impl RenderOnce for Titled {
         if quiet {
             element
         } else {
-            element.tooltip(tooltip(text))
+            element.tooltip(tooltip(text, None))
         }
     }
 }
@@ -80,6 +81,7 @@ pub struct IconButton {
     id: SharedString,
     icon: SharedString,
     label: Option<SharedString>,
+    tooltip_caption: Option<SharedString>,
     size: f32,
     icon_size: f32,
     radius: f32,
@@ -98,7 +100,7 @@ pub struct IconButton {
     /// Shows its hover state (off while another element holds the pointer).
     hoverable: bool,
     on_click: Option<ClickHandler>,
-    focus: Option<FocusHandle>,
+    focus: Option<ControlFocus>,
 }
 
 /// A square icon button with the given id and icon name.
@@ -107,6 +109,7 @@ pub fn icon_button(id: impl Into<SharedString>, icon: impl Into<SharedString>) -
         id: id.into(),
         icon: icon.into(),
         label: None,
+        tooltip_caption: None,
         size: 32.0,
         icon_size: 20.0,
         radius: 8.0,
@@ -129,6 +132,13 @@ impl IconButton {
     /// Accessible name, also shown as the tooltip.
     pub fn label(mut self, label: impl Into<SharedString>) -> Self {
         self.label = Some(label.into());
+        self
+    }
+    /// A line above the tooltip's text that says whose the text is, for a label that the program
+    /// did not write. The tooltip is then at most 320px wide, and each of its texts is one line,
+    /// cut at its end. Its automation id is that of the button with `-tooltip` after it.
+    pub fn tooltip_caption(mut self, caption: impl Into<SharedString>) -> Self {
+        self.tooltip_caption = Some(caption.into());
         self
     }
     /// Box size and icon size in CSS pixels (32 and 20 by default).
@@ -204,8 +214,8 @@ impl IconButton {
         self
     }
     /// Uses a host-owned focus handle (to move focus to this control programmatically).
-    pub fn focus(mut self, handle: &FocusHandle) -> Self {
-        self.focus = Some(handle.clone());
+    pub fn focus(mut self, handle: impl Into<ControlFocus>) -> Self {
+        self.focus = Some(handle.into());
         self
     }
 }
@@ -217,6 +227,7 @@ impl RenderOnce for IconButton {
         let (element, state) = pressable(self.id.clone())
             .name_opt(self.label.clone())
             .tooltip(self.label.clone())
+            .tooltip_caption(self.tooltip_caption.clone())
             .disabled(self.disabled)
             .when(self.selected, |p| p.selected(true))
             .toggled(self.pressed)
@@ -301,7 +312,7 @@ pub struct Button {
     /// `max-width` with `min-width: 0`: shrinks in a flex row, the label ends with "…".
     max_width: Option<f32>,
     on_click: Option<ClickHandler>,
-    focus: Option<FocusHandle>,
+    focus: Option<ControlFocus>,
 }
 
 /// A 36px tool button with the given id and no label or icon yet.
@@ -349,9 +360,8 @@ impl Button {
         self.width = Some(width);
         self
     }
-    /// Caps the width and lets the button shrink. `text-overflow: ellipsis` never reaches
-    /// the label (an anonymous flex item): a longer label stays centred and is clipped at
-    /// both edges.
+    /// Caps the width and lets the button shrink in its row. A label that does not fit starts at
+    /// its start and ends with an ellipsis, as it does in a button of a fixed width.
     pub fn max_width(mut self, width: f32) -> Self {
         self.max_width = Some(width);
         self
@@ -443,10 +453,21 @@ impl Button {
         self
     }
     /// Uses a host-owned focus handle (to move focus to this control programmatically).
-    pub fn focus(mut self, handle: &FocusHandle) -> Self {
-        self.focus = Some(handle.clone());
+    pub fn focus(mut self, handle: impl Into<ControlFocus>) -> Self {
+        self.focus = Some(handle.into());
         self
     }
+}
+
+/// The label of the button `id` in the room it has: one line, cut at its end with an ellipsis.
+fn within(id: &SharedString, label: SharedString) -> impl IntoElement + use<> {
+    // Named for the tests of this crate, which see where it starts and ends.
+    let id = id.clone();
+    div()
+        .min_w_0()
+        .truncate()
+        .debug_selector(move || format!("{id}-label"))
+        .child(label)
 }
 
 /// `aria-pressed` as an accessibility toggle state.
@@ -563,11 +584,14 @@ impl RenderOnce for Button {
                     .overflow_hidden()
             })
             .when_some(self.label.clone(), |el, label| {
-                if self.max_width.is_some() {
-                    el.child(div().flex_none().whitespace_nowrap().child(label))
+                if self.max_width.or(self.width).is_some() {
+                    el.child(within(&self.id, label))
                 } else {
                     el.child(label)
                 }
             })
     }
 }
+
+#[cfg(test)]
+mod tests;

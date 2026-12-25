@@ -358,3 +358,45 @@ fn a_description_is_what_the_caller_gives_and_a_tooltip_is_only_seen(cx: &mut Te
     assert_eq!(said("described-disabled"), (Some("Discard"), lost));
     assert_eq!(said("tooltip-only"), (Some("Discard"), None));
 }
+
+/// Elements whose tooltips' texts came from outside, with whose they are, and one without that.
+struct Captioned;
+
+impl Render for Captioned {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        // Of words, so that it would take more lines if it might.
+        let long = "word ".repeat(60);
+        let segment = crate::Segment::new("segment", "S").name(long.clone());
+        div()
+            .flex()
+            .flex_col()
+            .child(crate::icon_button("plain", "x-mark").label("Close"))
+            .child(
+                crate::icon_button("outside", "x-mark")
+                    .label(long.clone())
+                    .tooltip_caption(long.clone()),
+            )
+            .child(crate::segmented("segments", vec![segment]).tooltip_caption(long))
+    }
+}
+
+#[gpui::test]
+fn a_tooltip_with_a_caption_has_a_widest_and_two_lines(cx: &mut TestAppContext) {
+    let mut over = |id: &str| {
+        let mut view = ViewTest::open(cx, (800.0, 300.0), |_, _| Captioned);
+        view.hover(id);
+        view.advance(std::time::Duration::from_millis(500));
+        let own = format!("{id}-tooltip");
+        let shown = view.exists(&own);
+        shown.then(|| view.bounds(&own).size)
+    };
+    for id in ["outside", "segment"] {
+        let size = over(id).expect("a tooltip with a caption");
+        assert!(size.width <= px(320.0), "{id}: {size:?}");
+        assert!(
+            size.height > px(28.0) && size.height < px(48.0),
+            "{id}: {size:?}"
+        );
+    }
+    assert_eq!(over("plain"), None, "one without it stays as it was");
+}

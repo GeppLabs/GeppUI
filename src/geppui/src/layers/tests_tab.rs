@@ -2,6 +2,7 @@
 //! opens.
 use gpui::TestAppContext;
 
+use super::behind_exclusive;
 use super::tests::stack;
 use super::tests_page::{ASK, LIST, Page, at, close, open, page, put, set, walk};
 use crate::keymap::controls::dialog::CONTEXT;
@@ -110,6 +111,32 @@ fn a_handle_that_two_elements_track_does_not_hold_the_walk(cx: &mut TestAppConte
     assert!(in_dialog, "the focus is behind the dialog");
     assert_eq!(at(&mut view), "", "the dialog's panel has the focus");
     assert_eq!(walk(&mut view, "tab", 2), [ASK[0], ASK[1]]);
+}
+
+/// What a program asks before it moves the focus by itself.
+#[gpui::test]
+fn what_is_behind_an_exclusive_layer_is_known(cx: &mut TestAppContext) {
+    let mut view = page(cx);
+    let behind = |view: &mut ViewTest<Page>, id: &'static str| {
+        view.update(|_, window, cx| {
+            let own = crate::focus::handle(id, window, cx);
+            behind_exclusive(&own, window, cx)
+        })
+    };
+    open(&mut view, "menu");
+    assert!(!behind(&mut view, "before"), "a menu keeps no keyboard");
+    close(&mut view, "menu");
+    open(&mut view, "ask");
+    open(&mut view, "ask-menu");
+    assert!(behind(&mut view, "before"));
+    assert!(!behind(&mut view, ASK[1]), "it is in the dialog");
+    assert!(!behind(&mut view, "menu-a"), "and so is its menu");
+    // Another dialog opens over that one.
+    open(&mut view, "later");
+    assert!(behind(&mut view, ASK[1]) && !behind(&mut view, "later-yes"));
+    close(&mut view, "later");
+    close(&mut view, "ask");
+    assert!(!behind(&mut view, "before"));
 }
 
 /// A popover does not keep the keyboard.

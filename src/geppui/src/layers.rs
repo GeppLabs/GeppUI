@@ -106,6 +106,17 @@ pub fn focus_previous(window: &mut Window, cx: &mut App) {
     step(Window::focus_prev, window, cx);
 }
 
+/// Whether the element that tracks `own` is behind the keyboard: an exclusive layer of `window` is
+/// open ([`Layer::exclusive`]), and the element is neither in the innermost of them nor in a layer
+/// opened in it. A program asks before it moves the focus there by itself, and leaves the focus where
+/// it is when it is so.
+///
+/// The answer is that of the last frame. An element that was not in it counts as behind.
+pub fn behind_exclusive(own: &FocusHandle, window: &Window, cx: &App) -> bool {
+    let panel = look(window, cx, |stack| stack.exclusive().cloned()).flatten();
+    panel.is_some_and(|panel| !panel.contains(own, window))
+}
+
 fn step(moves: fn(&mut Window, &mut App), window: &mut Window, cx: &mut App) {
     moves(window, cx);
     let panel = look(window, cx, |stack| stack.exclusive().cloned()).flatten();

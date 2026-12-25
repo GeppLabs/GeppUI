@@ -1,6 +1,6 @@
 //! A host of its own built on GeppUI's public API only: a theme switch over the built-in
 //! themes and the host's own ([`setup`]), GeppUI's texts in the host's language, a text field
-//! whose select-all key the host rebound, buttons, a popover, a dialog, a scroll area, an
+//! whose select-all key the host rebound, buttons, badges, a popover, a dialog, a scroll area, an
 //! interruptible transition, a segmented control with a sliding indicator, and a widget
 //! board with a free area and a vertical stack (drag, resize, transfer with refusals,
 //! undo/redo, keyboard move, edit mode switched on and off, and announcements of each
@@ -17,7 +17,7 @@ mod setup;
 use board::{Kind, Model, Zone, refusal_text};
 use geppui::{
     AnchorHandle, Dialog, GeppuiAssets, Metrics, Rect, Segment, TextField, Transition,
-    anchor_probe, button, dialog, icon_button, menu_item,
+    anchor_probe, badge, button, dialog, icon_button, menu_item,
     motion::{self, duration},
     popover, scroll_area, segmented, select, spaced_text,
 };
@@ -384,6 +384,14 @@ impl Render for Demo {
                     });
                 })
             })
+            // Two badges: a state in the theme's colour for what needs attention, and a count.
+            .child(
+                div()
+                    .flex()
+                    .gap(m.px(6.0))
+                    .child(badge("Rascunho").id("draft").color(t.warning))
+                    .child(badge("20 itens").id("count")),
+            )
             .child(
                 div().relative().h(m.px(40.0)).child(
                     div()

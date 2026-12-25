@@ -25,6 +25,8 @@ mod announced;
 mod registry;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_active;
 
 use gpui::{
     Div, Element, InteractiveElement, ParentElement, Role, SharedString, Stateful,
@@ -216,7 +218,9 @@ pub trait Accessible: StatefulInteractiveElement {
 
     /// The element is the active one inside a container that keeps the focus (the cursor's
     /// row of a list): assistive technology announces it as the focused element while the
-    /// container holds the focus.
+    /// container holds the focus. Only for a frame in which the container itself holds it: the
+    /// framework takes the element for that of whatever around it has the focus, and two of them
+    /// in one stop a program built with debug assertions.
     fn accessible_active_descendant(self) -> Self {
         describe(self, |d| d.active_descendant = true).aria_active_descendant()
     }

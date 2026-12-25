@@ -56,7 +56,7 @@ impl Shared {
             let mut s = self.state.0.borrow_mut();
             let several = s.selection_mode == SelectionMode::Multiple;
             let how = if several { how } else { Move::Select };
-            let moved = s.cursor.map(|(_, i)| i) != Some(index);
+            let moved = s.left || s.cursor.map(|(_, i)| i) != Some(index);
             let reselected = match how {
                 Move::Select => {
                     s.anchor_row = Some((key, index));
@@ -92,6 +92,7 @@ impl Shared {
                 return;
             }
             s.cursor = Some((key, index));
+            s.left = false;
             s.show(index, key);
         }
         self.redraw(window, cx);
@@ -157,6 +158,13 @@ impl Shared {
         self.rows
             .index_of(key, index)
             .or_else(|| (count > 0).then(|| index.min(count - 1)))
+    }
+
+    /// Whether row `index`, where the cursor is, is the one it was put on: another one is there when
+    /// that one went, also in a change that is not drawn yet.
+    fn chosen(&self, index: usize) -> bool {
+        let s = self.state.0.borrow();
+        !s.left && s.cursor.is_some_and(|(key, _)| key == self.rows.key(index))
     }
 
     /// The cursor's index moved by `delta` rows, the first row without a cursor.
@@ -280,7 +288,7 @@ fn select_all(shared: &Shared, window: &mut Window, cx: &mut App) {
 }
 
 /// A key on the focused list: Enter asked for by [`keys::Activate`] activates the cursor's
-/// row and Space asked for by [`keys::Toggle`] toggles it (or continues a name being typed),
+/// row, or only chooses it when nobody did ([`Shared::chosen`]), and Space asked for by [`keys::Toggle`] toggles it (or continues a name being typed),
 /// once per press: their auto-repeat is taken and ignored. A typed character moves to the
 /// next row whose name starts with the text typed so far.
 fn key_down(
@@ -299,11 +307,11 @@ fn key_down(
             return;
         }
         match what {
-            Asked::Activate => {
-                if let Some(index) = shared.cursor() {
-                    shared.activate(index, window, cx);
-                }
-            }
+            Asked::Activate => match shared.cursor() {
+                Some(index) if shared.chosen(index) => shared.activate(index, window, cx),
+                Some(index) => shared.go(index, Move::Select, window, cx),
+                None => {}
+            },
             // While a name is being typed, Space is part of it.
             Asked::Toggle => {
                 if !shared.typing_space(cx) {

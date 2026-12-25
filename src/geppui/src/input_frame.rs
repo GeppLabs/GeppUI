@@ -7,7 +7,8 @@
 //! does not take the focus: a click clears the text as an edit (one undo step and
 //! [`crate::TextFieldEvent::Changed`]) and leaves the focus in the field. A field built with
 //! [`TextField::search`] draws a clear button of its own with the same id: give a framed
-//! field one or the other, not both.
+//! field one or the other, not both. While nobody can write in the field
+//! ([`TextField::set_disabled`]) its frame has neither the ring nor the button.
 use std::rc::Rc;
 
 use gpui::{
@@ -94,15 +95,20 @@ impl ParentElement for InputFrame {
     }
 }
 
+/// Whether the frame of `field` has the focus ring.
+fn ringed(field: &TextField, window: &Window) -> bool {
+    field.is_focused(window) && !field.is_disabled()
+}
+
 impl RenderOnce for InputFrame {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = crate::theme(cx);
         let m = metrics(window, cx);
         let field = self.field.read(cx);
-        let focused = field.is_focused(window);
-        let empty = field.text().is_empty();
+        let focused = ringed(field, window);
+        let clears = self.clear && !field.is_disabled() && !field.text().is_empty();
         let clear_id = SharedString::from(format!("{}-clear", field.id()));
-        let clear = (self.clear && !empty).then(|| {
+        let clear = clears.then(|| {
             let field = self.field.clone();
             let name = labels(cx).clear.clone();
             let on_click = Rc::new(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
@@ -235,6 +241,29 @@ mod tests {
         );
         view.press("ctrl-z");
         assert_eq!(text(&view), "abc", "clearing is one undo step");
+    }
+
+    #[gpui::test]
+    fn the_frame_of_a_disabled_field_clears_nothing(cx: &mut TestAppContext) {
+        let mut view = open(cx);
+        view.type_text("abc");
+        let disable = |view: &mut ViewTest<Search>, off| {
+            view.update(|v, _, cx| {
+                v.field.update(cx, |field, cx| field.set_disabled(off, cx));
+                cx.notify();
+            });
+        };
+        let ring = |view: &mut ViewTest<Search>| {
+            view.update(|v, window, cx| super::ringed(v.field.read(cx), window))
+        };
+        assert!(ring(&mut view));
+        disable(&mut view, true);
+        assert!(!view.exists("find-clear"));
+        assert!(!ring(&mut view), "though it had the focus");
+        disable(&mut view, false);
+        assert!(view.exists("find-clear"));
+        view.click("find-clear");
+        assert_eq!(text(&view), "");
     }
 
     #[gpui::test]

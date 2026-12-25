@@ -310,8 +310,17 @@ impl<A: Copy + PartialEq> BoardView<A> {
         !self.flips.is_empty()
             || self.flight.is_some()
             || self.entering.is_some()
-            || self.zones.animating(now)
+            || self.zones.animating(self.highlighted(), now)
             || self.drag.as_ref().is_some_and(|g| g.picking(now))
+    }
+
+    /// The areas whose highlight the overlays draw: those a lifted move, or a lifted drag from
+    /// outside the board, may be dropped into.
+    fn highlighted(&self) -> &[A] {
+        match &self.drag {
+            Some(g) if g.lifted && !g.resizing() => &g.zones,
+            _ => &[],
+        }
     }
 
     /// The model's frames as window rectangles.

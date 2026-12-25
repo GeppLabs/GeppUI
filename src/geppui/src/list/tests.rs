@@ -251,16 +251,9 @@ fn a_click_selects_and_a_double_click_activates(cx: &mut TestAppContext) {
     );
     let row = view.elements().into_iter().find(|e| e.id == "items-row-3");
     assert_eq!(row.map(|r| r.states), Some(vec!["selected"]));
-    let at = view.bounds("items-row-5").center();
-    let cx = view.cx();
-    cx.simulate_event(gpui::MouseDownEvent {
-        button: MouseButton::Left,
-        position: at,
-        modifiers: Modifiers::none(),
-        click_count: 2,
-        first_mouse: false,
-    });
-    view.settle();
+    press_at(&mut view, "items-row-5", 1);
+    assert_eq!(activations(&view), 0);
+    press_at(&mut view, "items-row-5", 2);
     assert_eq!(
         *view.read(|h, _| h.activated.borrow().clone()),
         vec![(5, 5)]
@@ -452,7 +445,7 @@ fn activations(view: &ViewTest<Host>) -> usize {
     view.read(|h, _| h.activated.borrow().len())
 }
 
-fn press_at(view: &mut ViewTest<Host>, id: &str, clicks: usize) {
+pub(super) fn press_at<V: 'static>(view: &mut ViewTest<V>, id: &str, clicks: usize) {
     let at = view.bounds(id).center();
     view.cx().simulate_event(gpui::MouseDownEvent {
         button: MouseButton::Left,

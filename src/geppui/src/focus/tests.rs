@@ -3,7 +3,7 @@ use gpui::{
     Context, IntoElement, ParentElement, Render, SharedString, TestAppContext, Window, div,
 };
 
-use super::{Registry, WindowFocus, handle, ids};
+use super::{ControlFocus, Registry, WindowFocus, handle, ids};
 use crate::button;
 use crate::per_window::installed;
 use crate::testing::ViewTest;
@@ -138,4 +138,43 @@ fn the_registry_asks_for_no_frame_at_rest(cx: &mut TestAppContext) {
         view.cx().run_until_parked();
     }
     assert_eq!(view.read(|host, _| host.renders), renders);
+}
+
+/// Three buttons with the program's own handles; the one in the middle is no stop of Tab.
+struct Row(Vec<gpui::FocusHandle>);
+
+impl Render for Row {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let row = std::iter::zip(["one", "two", "three"], &self.0);
+        div().children(row.map(|(id, own)| {
+            let own = ControlFocus::from(own).tab_stop(id != "two");
+            button(id).label(id).focus(own)
+        }))
+    }
+}
+
+#[gpui::test]
+fn tab_passes_over_a_control_that_is_no_stop_from_its_place(cx: &mut TestAppContext) {
+    let mut view = ViewTest::open(cx, (320.0, 200.0), |_, cx| {
+        Row((0..3).map(|_| cx.focus_handle()).collect())
+    });
+    let on = |view: &mut ViewTest<Row>| {
+        view.update(|row, window, _| row.0.iter().position(|own| own.is_focused(window)))
+    };
+    // Clones of a handle share what a control set on it: many frames later it is the same.
+    for _ in 0..3 {
+        view.update(|_, _, cx| cx.notify());
+    }
+    let mut passed = Vec::new();
+    for _ in 0..3 {
+        view.update(|_, window, cx| window.focus_next(cx));
+        passed.push(on(&mut view));
+    }
+    assert_eq!(passed, [Some(0), Some(2), Some(0)]);
+    // The focus goes there by the program, and on from there.
+    view.update(|row, window, cx| window.focus(&row.0[1].clone(), cx));
+    view.settle();
+    assert_eq!(on(&mut view), Some(1));
+    view.update(|_, window, cx| window.focus_next(cx));
+    assert_eq!(on(&mut view), Some(2));
 }

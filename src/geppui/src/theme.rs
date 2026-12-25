@@ -126,6 +126,8 @@ pub struct Theme {
     pub accent_border: Hsla,
     /// Success marks.
     pub success: Hsla,
+    /// What needs attention and stops nothing.
+    pub warning: Hsla,
     /// A control's background under the pointer.
     pub control_hover: Hsla,
     /// A window-frame control's background under the pointer.
@@ -225,6 +227,7 @@ impl Theme {
             accent_soft: hex(0xfff0e4),
             accent_border: hex(0xf6d4ba),
             success: hex(0x1bb77e),
+            warning: hex(0x8a6100),
             control_hover: hex(0xf7f3eb),
             chrome_hover: hex(0xeceae6),
             brand_soft_hover: hex(0xffe8d4),
@@ -307,6 +310,7 @@ impl Theme {
             accent_soft: hex(0x382c27),
             accent_border: hex(0x775841),
             success: hex(0x65cba1),
+            warning: hex(0xe3bf5b),
             control_hover: hex(0x313c4d),
             chrome_hover: hex(0x303947),
             brand_soft_hover: hex(0x46332c),
