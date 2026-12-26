@@ -38,6 +38,22 @@ pub(super) fn widths(line: &str, drawn: Option<&WrappedLine>) -> Vec<Pixels> {
     widths
 }
 
+/// The letter that stands for `c` when the wrapper is asked, as long as it is. Where a line may end
+/// depends on what kind of letter there is, not on which. The wrapper lays each different one out by
+/// itself, and of the scripts named here a text can have thousands, each script of one kind.
+pub(super) fn kind(c: char) -> char {
+    match c {
+        '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' => '\u{4e00}',
+        // Korean syllables: without a consonant at the end, and with one.
+        '\u{ac00}'..='\u{d7a3}' if (c as u32 - 0xac00).is_multiple_of(28) => '\u{ac00}',
+        '\u{ac00}'..='\u{d7a3}' => '\u{ac01}',
+        '\u{13460}'..='\u{143fa}' => '\u{13460}',
+        '\u{17000}'..='\u{187f7}' | '\u{18800}'..='\u{18aff}' => '\u{17000}',
+        '\u{20000}'..='\u{2fffd}' | '\u{30000}'..='\u{3fffd}' => '\u{20000}',
+        _ => c,
+    }
+}
+
 /// What tells where a line may end.
 pub(super) struct Breaks<'a> {
     pub(super) wrapper: LineWrapperHandle,
@@ -60,7 +76,8 @@ impl<'a> Breaks<'a> {
     }
 
     fn count(&mut self, c: char) -> Pixels {
-        let (system, font, size) = (self.system, self.font, self.font_size);
+        let (c, system) = (kind(c), self.system);
+        let (font, size) = (self.font, self.font_size);
         let count = || system.layout_width(font, size, c);
         *self.counted.entry(c).or_insert_with(count)
     }
@@ -79,7 +96,8 @@ impl<'a> Breaks<'a> {
 
     /// Where the wrapper ends the first line of `text` for a place of `room`, as it counts.
     fn wrap(&mut self, text: &str, room: Pixels) -> Option<usize> {
-        let (text, none) = ([LineFragment::text(text)], IndentAdjustment::NoIndent);
+        let kinds: String = text.chars().map(kind).collect();
+        let (text, none) = ([LineFragment::text(&kinds)], IndentAdjustment::NoIndent);
         let place = self.wrapper.wrap_line(&text, room, none).next();
         place.map(|place| place.ix)
     }

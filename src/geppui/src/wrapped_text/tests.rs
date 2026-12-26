@@ -1,6 +1,6 @@
 //! Where a text with right-to-left words goes on to the next line. The text system of the tests
 //! lays every script out from the left to the right, each character six pixels wide at this size.
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 
 use gpui::{
@@ -78,6 +78,7 @@ pub(super) fn shape(text: &str, runs: Vec<TextRun>) -> Shape {
         font_size: px(10.0),
         line_height: px(20.0),
         end: None,
+        whole: OnceCell::new(),
         laid: RefCell::default(),
     }
 }
@@ -151,7 +152,8 @@ fn the_looks_of_a_text_stay_with_their_parts(cx: &mut TestAppContext) {
         let (cut, runs) = view.update(|_, window, _| {
             let system = window.text_system();
             let mut breaks = Breaks::new(&font("first"), px(10.0), system);
-            shape.cut(px(60.0), &mut breaks, system)
+            let whole = shape.shaped(text.clone().into(), &shape.runs, system);
+            shape.cut(&whole, px(60.0), &mut breaks, system)
         });
         let words = |text: &str| text.replace('\n', "");
         assert_eq!(words(&cut), words(&text));

@@ -2,6 +2,12 @@
 
 One entry per delivered version. The workspace version in `Cargo.toml` equals the first heading below.
 
+## 0.1.11
+
+- **A long text with a right-to-left letter in it is laid out faster.** With thousands of different Chinese or Korean letters, `wrapped_text` had each of them laid out by itself, once for every new width. It asks for one letter of each such script now. A text of 60,000 bytes takes about 295 ms for its first frame instead of about 1,220, and about 155 ms for a new width instead of about 755. The framework, which does not begin such a text at its beginning, takes about 135 ms for the first. Every line ends where it ended.
+- The text is laid out in one piece once, not again for each width.
+- Known limit: the whole of a text is laid out, also the lines that are out of sight, so a text of that length still takes a moment.
+
 ## 0.1.10
 
 - A new module, `views`: something a program shows, with a state of its own, in one place at a time. `View::new` makes a view once around an entity of the program. `in_place` draws it in an area of the window and `modal` draws it over the window; `View::move_to`, `View::open_modal` and `View::close_modal` say which of them has it. `View::id`, `View::title` and `View::place` tell what it was given and where it is, and `View::set_title` gives it another title. A panel that floats over the window is an area too, with `in_place` in a `layer` of the program. What the content holds stays as it is on a move: its fields with their text, caret and undo. A list that is higher in the new place is scrolled no further than it has something to show, and it stays so when the view goes back.

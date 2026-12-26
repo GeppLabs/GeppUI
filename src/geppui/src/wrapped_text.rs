@@ -7,7 +7,11 @@
 //! out by itself.
 //!
 //! What was found out about a long text is kept from one frame to the next ([`Known`]).
-use std::{cell::RefCell, panic::Location, rc::Rc};
+use std::{
+    cell::{OnceCell, RefCell},
+    panic::Location,
+    rc::Rc,
+};
 
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId,
@@ -77,6 +81,7 @@ impl WrappedText {
             font_size,
             line_height: font_size,
             end: None,
+            whole: OnceCell::new(),
             laid: RefCell::default(),
         };
         let lines = shape.cut_lines(Some(width), window.text_system());
@@ -143,6 +148,8 @@ struct Shape {
     font_size: Pixels,
     line_height: Pixels,
     end: Option<End>,
+    /// Each line of the text in one piece. Every width begins with it.
+    whole: OnceCell<Rc<Vec<WrappedLine>>>,
     /// The last one that was asked for is at the end.
     laid: RefCell<Vec<Laid>>,
 }
@@ -204,11 +211,7 @@ impl Shape {
             cut.or(widest).unwrap_or_default(),
             self.line_height * lines.len() as f32,
         );
-        Laid {
-            width,
-            size,
-            lines: Rc::new(lines),
-        }
+        Laid { width, size, lines }
     }
 
     /// `text`, each line of it in one piece.
@@ -225,16 +228,17 @@ impl Shape {
     }
 
     /// The lines of the text, cut to be at most `width` wide.
-    fn cut_lines(&self, width: Option<Pixels>, system: &WindowTextSystem) -> Vec<WrappedLine> {
-        let whole = self.shaped(self.text.clone(), &self.runs, system);
+    fn cut_lines(&self, width: Option<Pixels>, system: &WindowTextSystem) -> Rc<Vec<WrappedLine>> {
+        let whole = || Rc::new(self.shaped(self.text.clone(), &self.runs, system));
+        let whole = self.whole.get_or_init(whole);
         let high = matches!(&self.end, Some(end) if whole.len() > end.lines);
         let wide = |width: &Pixels| high || whole.iter().any(|line| line.width() > *width);
         let (Some(width), Some(first)) = (width.filter(wide), self.runs.first()) else {
-            return whole;
+            return whole.clone();
         };
         let mut breaks = Breaks::new(&first.font, self.font_size, system);
         let cut = |width, breaks: &mut Breaks| {
-            let (text, runs) = self.cut(width, breaks, system);
+            let (text, runs) = self.cut(whole, width, breaks, system);
             self.shaped(text.into(), &runs, system)
         };
         // A letter can have another form where its line ends, and be wider than it was in the whole
@@ -253,19 +257,20 @@ impl Shape {
                 (lines, out) = (again, left);
             }
         }
-        lines
+        Rc::new(lines)
     }
 
     /// The text with a line break in each place where it goes on to the next line, and its looks.
     /// It ends with the sign when it needs more lines than it may take.
     fn cut(
         &self,
+        whole: &[WrappedLine],
         width: Pixels,
         breaks: &mut Breaks,
         system: &WindowTextSystem,
     ) -> (String, Vec<TextRun>) {
         let Some(End { lines, sign }) = &self.end else {
-            return self.broken(&self.text, &self.runs, width, breaks, system);
+            return self.broken(&self.text, &self.runs, whole, width, breaks);
         };
         // The framework counts with one font, so what it leaves of the text can need more lines
         // still. Then it is told of a narrower place.
@@ -274,7 +279,8 @@ impl Shape {
             let (text, runs, from) = (self.text.clone(), &self.runs, TruncateFrom::End);
             let wrapper = &mut breaks.wrapper;
             let (text, runs) = wrapper.truncate_wrapped_line(text, room, *lines, sign, runs, from);
-            let cut = self.broken(&text, runs.as_ref(), width, breaks, system);
+            let drawn = self.shaped(text.clone(), runs.as_ref(), system);
+            let cut = self.broken(&text, runs.as_ref(), &drawn, width, breaks);
             let taken = cut.0.split('\n').count();
             if taken <= *lines || tries == 0 {
                 return cut;
@@ -284,16 +290,17 @@ impl Shape {
         }
     }
 
-    /// `whole`, whose looks are `looks`, with a line break where each line of `width` ends.
+    /// `whole`, whose looks are `looks`, with a line break where each line of `width` ends; `drawn`
+    /// is each line of it in one piece.
     /// Each letter counts with the width that it has in the text in one piece: in its own font, and
     /// in the form that its neighbours give it.
     fn broken(
         &self,
         whole: &SharedString,
         looks: &[TextRun],
+        drawn: &[WrappedLine],
         width: Pixels,
         breaks: &mut Breaks,
-        system: &WindowTextSystem,
     ) -> (String, Vec<TextRun>) {
         let mut runs = looks.to_vec();
         let mut text = String::with_capacity(whole.len());
@@ -303,10 +310,10 @@ impl Shape {
             return (whole.to_string(), runs);
         };
         let mut start = 0;
-        let mut pieces = self.shaped(whole.clone(), looks, system).into_iter();
+        let mut drawn = drawn.iter();
         for line in whole.split_inclusive('\n') {
             let mut from = 0;
-            let widths = widths(line, pieces.next().as_ref());
+            let widths = widths(line, drawn.next());
             for place in breaks.places(line, &widths, width) {
                 text.push_str(&line[from..place]);
                 text.push('\n');
@@ -362,6 +369,7 @@ impl Known {
                 font_size,
                 line_height,
                 end,
+                whole: OnceCell::new(),
                 laid: RefCell::default(),
             })
         });

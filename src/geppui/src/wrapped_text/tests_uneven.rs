@@ -1,16 +1,20 @@
 //! Where a text goes on to the next line when its letters are not all as wide as each other: in two
 //! fonts, or in a form that a letter has only where its line ends.
-use std::{borrow::Cow, cell::Cell, sync::Arc};
+use std::{
+    borrow::Cow,
+    cell::{Cell, RefCell},
+    sync::Arc,
+};
 
 use gpui::{
-    Bounds, Context, DevicePixels, Font, FontId, FontMetrics, FontRun, GlyphId, IntoElement,
-    LineLayout, NoopTextSystem, ParentElement, Pixels, PlatformTextSystem, Render,
-    RenderGlyphParams, Result, ShapedGlyph, ShapedRun, Size, Styled, TestAppContext,
-    TextRenderingMode, Window, div, point, px,
+    Bounds, Context, DevicePixels, Font, FontId, FontMetrics, FontRun, GlyphId, IndentAdjustment,
+    IntoElement, LineFragment, LineLayout, NoopTextSystem, ParentElement, Pixels,
+    PlatformTextSystem, Render, RenderGlyphParams, Result, ShapedGlyph, ShapedRun, Size, Styled,
+    TestAppContext, TextRenderingMode, Window, div, font, point, px,
 };
 
 use super::tests::{LOOKS, WORDS, run, shape};
-use super::{End, LONG, wrapped_text};
+use super::{End, LONG, breaks::kind, wrapped_text};
 use crate::testing::ViewTest;
 
 /// The font whose letters are twelve pixels wide at the size of these tests; in any other one they
@@ -20,6 +24,11 @@ const WIDE: &str = "wide";
 const LAST: char = '\u{639}';
 /// A letter that fills a line of thirteen letters where a text ends with it.
 const FILLS: char = '\u{5e3}';
+
+thread_local! {
+    /// What was laid out in one piece.
+    static LAID: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
 
 /// The text system of the tests, with two fonts. A text with a right-to-left letter is painted from
 /// its end to its beginning.
@@ -31,6 +40,7 @@ impl PlatformTextSystem for Uneven {
     }
 
     fn layout_line(&self, text: &str, font_size: Pixels, runs: &[FontRun]) -> LineLayout {
+        LAID.with_borrow_mut(|laid| laid.push(text.to_owned()));
         let cell = font_size * 0.6;
         let (mut run, mut end) = (0, runs.first().map_or(0, |run| run.len));
         let mut letters = Vec::new();
@@ -129,13 +139,16 @@ impl Render for Column {
     }
 }
 
-fn column(cx: &TestAppContext, texts: Vec<String>) -> ViewTest<Column> {
-    let mut cx = TestAppContext::build_with_text_system(
+fn uneven(cx: &TestAppContext) -> TestAppContext {
+    TestAppContext::build_with_text_system(
         cx.dispatcher.clone(),
         cx.test_function_name(),
         Arc::new(Uneven(NoopTextSystem)),
-    );
-    ViewTest::open(&mut cx, (600.0, 400.0), |_, _| Column(texts))
+    )
+}
+
+fn column(cx: &TestAppContext, texts: Vec<String>) -> ViewTest<Column> {
+    ViewTest::open(&mut uneven(cx), (600.0, 400.0), |_, _| Column(texts))
 }
 
 /// The lines of `text` for a place of `width`, each with its own width. The font of the part up to
@@ -221,6 +234,191 @@ fn a_sign_that_is_wider_than_its_place_leaves_the_other_lines_as_they_are(cx: &m
             assert!(width <= 72.0 || *line == sign, "{line:?}: {width}");
         }
     }
+}
+
+/// Of some scripts a text can have thousands of different letters.
+#[gpui::test]
+fn a_letter_is_not_laid_out_for_itself(cx: &mut TestAppContext) {
+    let mut view = column(cx, Vec::new());
+    for first in SCRIPTS.map(|(first, _)| first) {
+        let letters: String = (first..first + 500).filter_map(char::from_u32).collect();
+        let text = format!("\u{5d0}{letters}");
+        LAID.take();
+        let (lines, _) = lines(&mut view, &text, 2, ["any", "any"], 72.0);
+        let alone = |text: &&String| text.chars().count() == 1;
+        assert!(LAID.take().iter().filter(alone).count() < 10, "{first:x}");
+        assert_eq!(lines.concat(), text);
+    }
+}
+
+/// Each width begins with the text in one piece, which is the most of the work for a long one.
+#[gpui::test]
+fn a_text_is_laid_out_in_one_piece_once(cx: &mut TestAppContext) {
+    let mut view = column(cx, Vec::new());
+    let shape = shape(WORDS, vec![run(WORDS.len(), "any")]);
+    for (width, times) in [(60.0, 1), (72.0, 0), (54.0, 0)] {
+        LAID.take();
+        view.update(|_, window, _| shape.measure(Some(px(width)), window));
+        let whole = LAID.take().iter().filter(|text| *text == WORDS).count();
+        assert_eq!(whole, times, "{width}");
+        // The text system forgets what two frames did not ask for.
+        for _ in 0..2 {
+            view.update(|_, _, cx| cx.notify());
+            view.settle();
+        }
+    }
+}
+
+/// The scripts of which one letter stands for each other one, by their first and last letters.
+const SCRIPTS: [(u32, u32); 7] = [
+    (0x3400, 0x4dbf),
+    (0x4e00, 0x9fff),
+    (0xac00, 0xd7a3),
+    (0x13460, 0x143fa),
+    (0x17000, 0x187f7),
+    (0x18800, 0x18aff),
+    // With U+2FFFE, which is no letter.
+    (0x20000, 0x3fffd),
+];
+
+/// Sentences as people write them, a line of code and a mixture.
+const TEXTS: [&str; 9] = [
+    concat!(
+        "N\u{e3}o foi poss\u{ed}vel abrir \u{201c}relat\u{f3}rio-final (2).txt\u{201d}; tente",
+        " de novo.",
+    ),
+    "let total = path/to/file.rs:12 + (a_b ?? 0) / 3; // ok",
+    concat!(
+        "\u{8bf7}\u{5728}\u{4fdd}\u{5b58}\u{4e4b}\u{524d}\u{68c0}\u{67e5}\u{6587}\u{4ef6}",
+        "\u{ff0c}\u{7136}\u{540e}\u{518d}\u{8bd5}\u{4e00}\u{6b21}\u{3002}\u{6587}\u{4ef6}",
+        "\u{ff08}\u{7b2c}\u{4e8c}\u{4efd}\u{ff09}\u{6ca1}\u{6709}\u{6539}\u{53d8}\u{3002}",
+    ),
+    concat!(
+        "\u{30d5}\u{30a1}\u{30a4}\u{30eb}\u{3092}\u{4fdd}\u{5b58}\u{3059}\u{308b}\u{524d}",
+        "\u{306b}\u{3001}\u{3082}\u{3046}\u{4e00}\u{5ea6}\u{78ba}\u{8a8d}\u{3057}\u{3066}",
+        "\u{304f}\u{3060}\u{3055}\u{3044}\u{3002}\u{300c}\u{306f}\u{3044}\u{300d}\u{3092}",
+        "\u{9078}\u{3076}\u{3068}\u{3001}\u{7d9a}\u{304d}\u{307e}\u{3059}\u{3002}",
+    ),
+    concat!(
+        "\u{d30c}\u{c77c}\u{c744} \u{c800}\u{c7a5}\u{d558}\u{ae30} \u{c804}\u{c5d0} \u{b2e4}",
+        "\u{c2dc} \u{d655}\u{c778}\u{d574} \u{c8fc}\u{c138}\u{c694}. 3\u{ac1c}\u{c758} ",
+        "\u{d30c}\u{c77c}\u{c774} \u{b0a8}\u{c544} \u{c788}\u{c2b5}\u{b2c8}\u{b2e4}.",
+    ),
+    concat!(
+        "\u{5dc}\u{5d0} \u{5dc}\u{5de}\u{5d7}\u{5d5}\u{5e7} \u{5d0}\u{5ea} \u{5d4}\u{5e7}",
+        "\u{5d5}\u{5d1}\u{5e5} (12) \u{5dc}\u{5e4}\u{5e0}\u{5d9} \u{5d4}\u{5d2}\u{5d9}\u{5d1}",
+        "\u{5d5}\u{5d9}.",
+    ),
+    concat!(
+        "\u{644}\u{627} \u{62a}\u{62d}\u{630}\u{641} \u{647}\u{630}\u{627} \u{627}\u{644}",
+        "\u{645}\u{644}\u{641} \u{642}\u{628}\u{644} \u{62d}\u{641}\u{638}\u{647}\u{60c} ",
+        "\u{645}\u{646} \u{641}\u{636}\u{644}\u{643}.",
+    ),
+    concat!(
+        "ok \u{1f469}\u{200d}\u{1f680}\u{1f1e7}\u{1f1f7} \u{2764}\u{fe0f}\u{1f44d}\u{1f3fd}! ",
+        "\u{1f600}\u{1f601}\u{1f602} a\u{1f603}b",
+    ),
+    concat!(
+        "Abrir \u{6587}\u{4ef6} \u{5e7}\u{5d5}\u{5d1}\u{5e5}.txt 12 \u{d30c}\u{c77c} ",
+        "\u{1f44d} (\u{30c6}\u{30b9}\u{30c8})\u{ff1b}\u{20021}\u{20022} e\u{301}\u{4e2d}1",
+        "\u{6587}-\u{5b57}",
+    ),
+];
+
+/// Where the framework ends the lines of `text` in a place of `width`.
+fn theirs(window: &Window, text: &str, width: Pixels) -> Vec<usize> {
+    let system = window.text_system();
+    let mut wrapper = system.line_wrapper(font("any"), px(10.0));
+    let text = [LineFragment::text(text)];
+    let places = wrapper.wrap_line(&text, width, IndentAdjustment::NoIndent);
+    places.map(|place| place.ix).collect()
+}
+
+/// In this text system each of these letters is as wide as the others, so both count the same. The
+/// framework is asked for one line after another, as a line is cut here.
+#[gpui::test]
+fn each_line_ends_where_the_framework_ends_it(cx: &mut TestAppContext) {
+    let mut view = column(cx, Vec::new());
+    for text in TEXTS {
+        let first = text.chars().next().map_or(0, char::len_utf8);
+        for cells in 1..=30 {
+            let width = cells as f32 * 6.0;
+            let (cut, _) = lines(&mut view, text, first, ["any", "any"], width);
+            let mut at = 0;
+            let ends = cut.iter().map(|line| {
+                at += line.len();
+                at
+            });
+            let (mut expected, mut start) = (Vec::new(), 0);
+            view.update(|_, window, _| {
+                while let Some(place) = theirs(window, &text[start..], px(width)).first() {
+                    start += place;
+                    expected.push(start);
+                }
+            });
+            expected.push(text.len());
+            assert_eq!(ends.collect::<Vec<_>>(), expected, "{cut:?} at {cells}");
+        }
+    }
+}
+
+/// The same for every letter of these scripts, beside letters, digits and signs of other kinds.
+#[gpui::test]
+fn a_letter_stands_only_for_those_of_its_kind(cx: &mut TestAppContext) {
+    let mut view = column(cx, Vec::new());
+    for (first, last) in SCRIPTS {
+        let step = if first == 0x20000 { 7 } else { 1 };
+        let letters: Vec<char> = (first..=last)
+            .step_by(step)
+            .filter_map(char::from_u32)
+            .collect();
+        for some in letters.chunks(200) {
+            let mut text = String::new();
+            for c in some {
+                text.extend([
+                    *c, 'a', *c, *c, '\u{3002}', *c, '(', *c, ')', '1', *c, '\u{1161}',
+                ]);
+                text.extend([*c, '\u{11a8}', *c, '-', *c, ' ', *c, '\u{301}', '\u{1f600}']);
+            }
+            let kinds: String = text.chars().map(kind).collect();
+            view.update(|_, window, _| {
+                for cells in [1, 2, 3, 5] {
+                    let width = px(cells as f32 * 6.0);
+                    let own = theirs(window, &text, width);
+                    assert_eq!(theirs(window, &kinds, width), own, "{:x}", some[0] as u32);
+                }
+            });
+        }
+    }
+}
+
+struct Titled(String);
+
+impl Render for Titled {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        crate::dialog("dialog", self.0.clone())
+    }
+}
+
+/// The framework lays a title out in one piece. In lines of their own, the first one of a title
+/// that is too long is its beginning, and the last one has the sign for the rest.
+#[gpui::test]
+fn a_shortened_title_begins_on_its_first_line(cx: &mut TestAppContext) {
+    let title = [WORDS; 20].join(" ");
+    LAID.take();
+    let page = Titled(title.clone());
+    ViewTest::open(&mut uneven(cx), (600.0, 400.0), |_, _| page).settle();
+    let laid = LAID.take();
+    let line = |line: &&String| (10..60).contains(&line.chars().count());
+    let lines: Vec<_> = laid.iter().filter(line).collect();
+    assert!(
+        lines.iter().any(|line| title.starts_with(*line)),
+        "{laid:?}"
+    );
+    assert!(
+        lines.iter().any(|line| line.ends_with('\u{2026}')),
+        "{laid:?}"
+    );
 }
 
 /// The framework, which shortens such a text, counts with the first font alone. What is left can
