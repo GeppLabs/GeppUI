@@ -42,6 +42,7 @@ mod per_window;
 mod placed_line;
 pub mod popover;
 pub mod pressable;
+pub mod rich_text;
 pub mod scroll;
 pub mod scrollbar;
 pub mod segmented;

@@ -2,6 +2,17 @@
 
 One entry per delivered version. The workspace version in `Cargo.toml` equals the first heading below.
 
+## 0.1.17
+
+- **A new module, `rich_text`:** reads a formatted text into a list of blocks: paragraphs, headings, lists, quotations, code, tables and rules, with emphasis, strong, code and links inside a line. Nothing draws them yet; a component that does comes next.
+- The list is flat: a `Block` says which quotations and list items it is in, so it can be a part of a `flow` by itself. A line break is one in the block too. A table is as it was written.
+- **A text may come in pieces.** A `Reader` stores them and reads, once for all that came, the last block and the last line again; it says from which block on something may have changed. The blocks are the same as those of the whole text.
+- **It is made for texts that nobody vouches for.** The work grows with the length of the text and no faster, and the length, the blocks, the depth and the looks of a block have limits (`rich_text::limits`). A character that nobody sees, that moves others or would cover them is a mark, U+FFFD; this is stricter than `own_lines`, and holds for the marks over a letter in every script. What means nothing here is shown as it was written, such as the raw mark-up of a page.
+- Code names its language by a name from a list of the library's, never by the word of the text. What the text says there besides is a paragraph above the code.
+- A link is its text and its whole address, and nothing in it acts. In the address every character that is no plain letter, digit or sign is written as its bytes. A link whose text looks like another address shows its brackets and signs too. An address that stands by itself keeps its signs.
+- `code_to_copy` and `text_to_copy` give what a copy is to have: the whole code of a block, or the text with its signs, each with the same marks as what is shown and no longer than it.
+- Nothing that was there changes.
+
 ## 0.1.16
 
 - **A new component, `kept_text`:** a text for a view that is drawn again while most of its texts stay what they were. The framework lays a text out again after a frame in which its view was not drawn, although nothing in it changed, and one that is cut twice. This one holds its lines while it is shown, so only a text that changed is laid out. It is drawn as the framework draws a text there, and `KeptText::runs` gives its parts looks of their own. Its name is its own among the texts of the element that it is in: two with the same name gain nothing, and may be cut by the width of each other's place.
