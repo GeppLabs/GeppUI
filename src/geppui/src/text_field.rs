@@ -799,18 +799,17 @@ impl Element for TextLine {
             });
         }
         // The caret in place of an empty selection, as the library's blink rule draws it.
-        let has_caret = field.focused && field.selection.is_empty();
-        let blink = field.blink.caret(has_caret, now, window, cx);
         let place = point(origin.x + caret_x, bounds.top());
-        let caret = blink.shown().then(|| Bounds {
-            origin: place,
-            size: size(m.px(1.0).max(px(1.0)), bounds.size.height),
-        });
+        let caret = size(m.px(1.0).max(px(1.0)), bounds.size.height);
+        let caret = Bounds::new(place, caret);
+        let caret = (field.focused && field.selection.is_empty()).then_some(caret);
+        let blink = field.blink.caret(caret.as_slice(), now, window, cx);
+        let caret = caret.filter(|_| blink.shown());
         let asks = self.field.update(cx, |f, _| {
             f.scroll = scroll;
             #[cfg(test)]
             {
-                f.caret_shown = blink.shown();
+                f.caret_shown = caret.is_some();
             }
             std::mem::take(&mut f.asks) && f.focused
         });

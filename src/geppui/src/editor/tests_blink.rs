@@ -17,6 +17,8 @@ const HIGHLIGHTS: Duration = Duration::from_millis(50);
 /// the root takes the focus away from it.
 struct Notes {
     away: FocusHandle,
+    /// So many pixels of it are above the window.
+    above: f32,
     editor: Entity<CodeEditor>,
     renders: RenderProbe,
 }
@@ -24,10 +26,13 @@ struct Notes {
 impl Render for Notes {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         self.renders.bump();
-        div()
-            .track_focus(&self.away)
-            .size_full()
-            .child(div().w(px(400.0)).h(px(200.0)).child(self.editor.clone()))
+        div().track_focus(&self.away).size_full().child(
+            div()
+                .mt(px(-self.above))
+                .w(px(400.0))
+                .h(px(200.0))
+                .child(self.editor.clone()),
+        )
     }
 }
 
@@ -44,6 +49,7 @@ fn notes_with_reduced_motion(cx: &mut TestAppContext) -> (ViewTest<Notes>, Rende
     let probe = renders.clone();
     let mut view = ViewTest::open(cx, (480.0, 320.0), |_, cx| Notes {
         away: cx.focus_handle(),
+        above: 0.0,
         editor: cx.new(|cx| {
             let mut editor = CodeEditor::new("notes", cx);
             let lines: Vec<String> = (1..=40).map(|line| format!("line {line}")).collect();
@@ -313,6 +319,21 @@ fn an_editor_that_shows_no_blinking_caret_arms_nothing(cx: &mut TestAppContext) 
     assert_eq!(carets(&view), 1);
     assert_eq!(view.fire_timers(), one_timer(ms(500)));
     assert_eq!(carets(&view), 0);
+    // The same when what holds the editor took it out of view.
+    let moves = |view: &mut ViewTest<Notes>, above: f32| {
+        view.update(|notes, _, cx| {
+            notes.above = above;
+            cx.notify();
+        });
+    };
+    moves(&mut view, 250.0);
+    assert_eq!(view.fire_timers(), one_timer(ms(500)));
+    assert_eq!(carets(&view), 0);
+    view.assert_quiet();
+    moves(&mut view, 0.0);
+    assert_eq!(carets(&view), 1);
+    assert_eq!(view.fire_timers(), one_timer(ms(500)));
+    assert_eq!(carets(&view), 0);
     // A frozen clock holds the carets as they are: nothing is armed for them.
     view.update_appearance(|appearance| {
         let now = appearance.clock.now();
@@ -321,4 +342,31 @@ fn an_editor_that_shows_no_blinking_caret_arms_nothing(cx: &mut TestAppContext) 
     assert_eq!(view.fire_timers(), one_timer(ms(500)));
     assert_eq!(carets(&view), 0, "steady");
     view.assert_quiet();
+    // The same when its line went on sideways by a little: past the text's right edge, where the
+    // window goes on, and behind the gutter.
+    let (mut view, _) = notes(cx);
+    let long = "wide ".repeat(100);
+    view.update(|notes, _, cx| notes.editor.update(cx, |own, cx| own.set_text(&long, cx)));
+    let sideways = |view: &mut ViewTest<Notes>, by: f32| {
+        view.update(|notes, _, cx| {
+            let editor = &notes.editor;
+            editor.update(cx, |own, cx| {
+                let at = own.scroll_offset().0 + by;
+                own.set_scroll_offset((at, 0.0), cx);
+            });
+        });
+    };
+    focus(&mut view);
+    for (key, away) in [("end", -40.0), ("home", 10.0)] {
+        view.press(key);
+        assert_eq!(carets(&view), 1, "{key} shows it at the edge");
+        sideways(&mut view, away);
+        assert_eq!(carets(&view), 0);
+        // What was armed before lapses.
+        view.elapse(ms(500));
+        view.assert_quiet();
+    }
+    sideways(&mut view, -10.0);
+    view.elapse(ms(500));
+    assert_eq!(carets(&view), 1, "back in view it blinks on");
 }

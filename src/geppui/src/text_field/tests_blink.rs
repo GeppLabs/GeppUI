@@ -4,11 +4,11 @@ use std::time::Duration;
 
 use gpui::{
     AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
-    ParentElement, Render, Styled, TestAppContext, Window, div, px,
+    ParentElement, Render, ScrollHandle, Styled, TestAppContext, Window, div, point, px,
 };
 
 use crate::testing::{FiredTimers, RenderProbe, ViewTest};
-use crate::{CodeEditor, TextField};
+use crate::{CodeEditor, TextField, scroll_area};
 
 /// Two fields and an editor, counting the window's redraws; the root takes the focus away
 /// from them.
@@ -279,6 +279,60 @@ fn a_field_that_shows_no_blinking_caret_arms_nothing(cx: &mut TestAppContext) {
     assert_eq!(view.fire_timers(), one_timer(ms(500)));
     assert!(caret(&view), "steady");
     view.assert_quiet();
+}
+
+/// A field at the top of a scroll area of 100px with 400px in it, counting the window's redraws.
+struct Scrolled {
+    scroll: ScrollHandle,
+    name: Entity<TextField>,
+    renders: RenderProbe,
+}
+
+impl Render for Scrolled {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        self.renders.bump();
+        let content = div().w(px(200.0)).h(px(400.0)).child(self.name.clone());
+        let area = scroll_area("area", &self.scroll).child(content);
+        div().w(px(240.0)).h(px(100.0)).child(area)
+    }
+}
+
+/// What scrolls around the field took it out of view: it has the focus still, and nothing is drawn for
+/// a caret that nobody sees.
+#[gpui::test]
+fn a_caret_that_is_scrolled_away_arms_nothing(cx: &mut TestAppContext) {
+    let renders = RenderProbe::new();
+    let probe = renders.clone();
+    let mut view = ViewTest::open(cx, (480.0, 320.0), |_, cx| Scrolled {
+        scroll: ScrollHandle::new(),
+        name: cx.new(|cx| TextField::new("name", cx)),
+        renders,
+    });
+    view.activate();
+    view.update_appearance(|appearance| appearance.reduced_motion = false);
+    let caret = |view: &ViewTest<Scrolled>| view.read(|own, cx| own.name.read(cx).caret_shown());
+    let scroll_to = |view: &mut ViewTest<Scrolled>, y: f32| {
+        view.update(|own, _, cx| {
+            own.scroll.set_offset(point(px(0.0), px(-y)));
+            cx.notify();
+        });
+    };
+    view.click("name");
+    view.advance(ms(100));
+    assert!(caret(&view));
+    scroll_to(&mut view, 200.0);
+    assert!(!caret(&view));
+    // The timer armed before lapses, and wakes nobody.
+    assert_eq!(view.fire_timers(), one_timer(ms(400)));
+    view.assert_quiet();
+    probe.take();
+    view.elapse(ms(10_000));
+    assert_eq!(probe.take(), 0);
+    // Back in view it blinks on from where it started, 10,500 ms ago.
+    scroll_to(&mut view, 0.0);
+    assert!(!caret(&view));
+    assert_eq!(view.fire_timers(), one_timer(ms(500)));
+    assert!(caret(&view));
 }
 
 /// The field holds its window's focus whether or not the window is the active one. While it

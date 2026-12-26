@@ -1,6 +1,7 @@
 //! The start and the end of a flow: who goes there comes there, and a program can stay there.
 use gpui::{Modifiers, Pixels, TestAppContext, point, px};
 
+use super::FlowState;
 use super::tests::{Page, Parts, assert_full, page, state, top_of, wheel};
 use crate::list::ScrollTo;
 use crate::scrollbar::ScrollTarget;
@@ -111,6 +112,10 @@ fn a_program_can_stay_at_the_end(cx: &mut TestAppContext) {
 /// What comes at the start is seen there, for as long as the person is there too.
 #[gpui::test]
 fn a_program_can_stay_at_the_start(cx: &mut TestAppContext) {
+    // Before the first frame.
+    let (new, back) = (FlowState::new(), FlowState::scrolled(80.0));
+    assert!(new.is_at_start() && !new.is_at_end());
+    assert!(!back.is_at_start() && !back.is_at_end());
     let parts = Parts::new(500, 60.0);
     let mut view = page(cx, &parts);
     assert!(state(&view).is_at_start());
@@ -177,7 +182,7 @@ fn a_flow_that_is_lower_than_its_view_follows_the_end_that_is_asked_first(cx: &m
 
 #[gpui::test]
 fn what_was_not_drawn_is_not_at_its_end(cx: &mut TestAppContext) {
-    assert!(!super::FlowState::new().is_at_end());
+    assert!(!FlowState::new().is_at_end());
     // All of it is in view.
     let view = page(cx, &Parts::new(2, 60.0));
     assert!(state(&view).is_at_end());
@@ -187,7 +192,7 @@ fn what_was_not_drawn_is_not_at_its_end(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_newer_scroll_wins(cx: &mut TestAppContext) {
     let mut view = page(cx, &Parts::new(500, 100.0));
-    let mut after = |ask: fn(&super::FlowState)| {
+    let mut after = |ask: fn(&FlowState)| {
         view.update(|page, _, cx| {
             ask(&page.state);
             cx.notify();

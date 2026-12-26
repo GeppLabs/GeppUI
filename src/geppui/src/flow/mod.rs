@@ -60,6 +60,7 @@ mod fill;
 mod groups;
 mod gutter;
 mod marks;
+mod part_ids;
 mod state;
 #[cfg(test)]
 mod tests;
@@ -74,6 +75,8 @@ mod tests_groups;
 #[cfg(test)]
 mod tests_limits;
 #[cfg(test)]
+mod tests_part_ids;
+#[cfg(test)]
 mod tests_place;
 #[cfg(test)]
 mod tests_tab;
@@ -86,6 +89,7 @@ use gpui::{
     RenderOnce, Role, SharedString, Stateful, Styled, Window, div,
 };
 
+pub use part_ids::{PartIds, part_ids};
 pub use state::FlowState;
 
 use crate::focus::ControlFocus;
@@ -221,6 +225,13 @@ pub struct Flow {
 /// The flow `id` of `parts`, with its `state`, in the whole of the place it is in, with the bar of a
 /// scroll area. In something that has no height of its own it is as high as its parts, up to the most
 /// that is allowed there; without such a limit it builds them all in every frame.
+///
+/// **A content that grows** may be in a [`crate::scroll_area`] while it is small, and in a flow after
+/// that. What the framework keeps by the ids of a frame, such as a menu that is open in it, stays
+/// there from the one to the other when three things are so: both have the same `id`; what the scroll
+/// area holds has the ids of a part around it ([`part_ids`]), inside those of its groups, and no other
+/// between; and one component draws the one or the other by its [`RenderOnce::render`], since the type
+/// of each component is in those ids too. How far the content itself is scrolled is not carried over.
 pub fn flow(id: impl Into<SharedString>, state: &FlowState, parts: Rc<dyn FlowParts>) -> Flow {
     Flow {
         frame: Frame::new(id.into()),
@@ -242,7 +253,7 @@ impl Flow {
     /// another one with both. The gutter goes again when the parts fit and are lower than they were as
     /// it came, or their place is another: that they fit beside the bar does not say that they fit
     /// without it. Parts that get lower in the very frame that brings it leave it there until one of
-    /// the two happens.
+    /// the two happens, or until a frame without this.
     pub fn auto_gutter(mut self) -> Self {
         self.frame.auto = true;
         self
@@ -285,6 +296,9 @@ impl RenderOnce for Flow {
             self.frame.bars = Some((has, false));
             metrics(window, cx).px(if has { self.frame.gutter } else { 0.0 })
         });
+        if bar.is_none() {
+            self.state.forget_bar();
+        }
         let body = body::FlowBody {
             state: self.state,
             parts: self.parts,

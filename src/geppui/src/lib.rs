@@ -74,7 +74,9 @@ pub use dialog::{Dialog, dialog};
 pub use disclosure::{Disclosure, disclosure};
 pub use editor::{CodeEditor, CodeEditorEvent, EditorColors, EditorLabels, EditorStyle};
 pub use empty_state::{EmptyState, empty_state};
-pub use flow::{Flow, FlowPart, FlowParts, FlowState, GroupKey, PartKey, TabWay, flow};
+pub use flow::{
+    Flow, FlowPart, FlowParts, FlowState, GroupKey, PartIds, PartKey, TabWay, flow, part_ids,
+};
 pub use icon::{Icon, icon};
 pub use input_frame::{InputFrame, input_frame};
 pub use keymap::{Binding, Keymap, KeymapError};

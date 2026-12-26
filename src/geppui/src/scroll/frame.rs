@@ -117,6 +117,7 @@ impl Frame {
         ];
         let reserved = |bar: bool| if bar { m.px(self.gutter) } else { px(0.0) };
         let covered = size(reserved(reserve), reserved(reserve_x));
+        let view = window.current_view();
         let keyboard = self.keyboard.map(|(own, role, label)| {
             let own = focus::control(&self.id, Some(own), window, cx);
             (own, role, label)
@@ -134,7 +135,7 @@ impl Frame {
                     .track_focus(&own)
                     .accessible_role(role)
                     .accessible_name(label);
-                on_scroll_keys(scroller, &own, target, step)
+                on_scroll_keys(scroller, &own, target, step, view)
             })
             .when_some(self.max_height, |el, h| el.w_full().max_h(h))
             .when(self.max_height.is_none(), |el| el.size_full())

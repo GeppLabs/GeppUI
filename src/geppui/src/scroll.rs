@@ -25,7 +25,7 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, FocusHandle, InteractiveElement, IntoElement, ParentElement, Pixels,
+    AnyElement, App, EntityId, FocusHandle, InteractiveElement, IntoElement, ParentElement, Pixels,
     RenderOnce, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, div, point,
     px,
 };
@@ -37,6 +37,8 @@ pub use crate::scrollbar::thumb_geometry;
 
 pub(crate) mod frame;
 pub(crate) mod into_view;
+#[cfg(test)]
+mod tests_draws;
 #[cfg(test)]
 mod tests_into_view;
 
@@ -50,7 +52,8 @@ pub struct ScrollArea {
     children: Vec<AnyElement>,
 }
 
-/// A scroll area; keep `handle` in the owning view so the offset survives frames.
+/// A scroll area; keep `handle` in the owning view so the offset survives frames. A content that may
+/// grow past what is worth building whole changes to a [`crate::flow()`], which says how.
 pub fn scroll_area(id: impl Into<SharedString>, handle: &ScrollHandle) -> ScrollArea {
     ScrollArea {
         frame: frame::Frame::new(id.into()),
@@ -217,14 +220,16 @@ impl RenderOnce for ScrollArea {
 /// Makes `element` scroll `target` with the scroll area's keys
 /// ([`crate::keymap::controls::scroll_area`]) while it holds the focus through `focus`: a
 /// step moves `step` window pixels, a page seven eighths of the viewport, the ends go to the
-/// ends. With the focus on a control inside, the keys go on.
+/// ends. With the focus on a control inside, the keys go on. `view` is the one that draws what
+/// scrolls ([`Window::current_view`] while it is drawn), and is drawn again after a step.
 pub fn on_scroll_keys<E: InteractiveElement>(
     element: E,
     focus: &FocusHandle,
     target: Rc<dyn ScrollTarget>,
     step: f32,
+    view: EntityId,
 ) -> E {
-    let key = |key: ScrollKey| (focus.clone(), target.clone(), step, key);
+    let key = |key: ScrollKey| (focus.clone(), target.clone(), step, view, key);
     element
         .key_context(scroll_keys::CONTEXT)
         .on_action(scrolls::<scroll_keys::ScrollUp>(key(ScrollKey::Up)))
@@ -237,22 +242,22 @@ pub fn on_scroll_keys<E: InteractiveElement>(
         .on_action(scrolls::<scroll_keys::Bottom>(key(ScrollKey::Bottom)))
 }
 
-/// A scroll key of the scroller focused through `own`: scrolls the target and redraws.
+/// A scroll key of the scroller focused through `own`: scrolls the target and redraws its view.
 /// With the focus elsewhere (a control inside) the key goes on.
 fn scrolls<A: gpui::Action>(
-    (own, target, step, key): (FocusHandle, Rc<dyn ScrollTarget>, f32, ScrollKey),
+    (own, target, step, view, key): (FocusHandle, Rc<dyn ScrollTarget>, f32, EntityId, ScrollKey),
 ) -> impl Fn(&A, &mut Window, &mut App) + 'static {
     move |_, window, cx| {
         if !own.is_focused(window) {
             cx.propagate();
             return;
         }
-        let (o, max, view) = (target.offset(), target.max_offset(), target.viewport().size);
+        let (o, max, seen) = (target.offset(), target.max_offset(), target.viewport().size);
         let (x, y) = keyboard_offset(
             key,
             (f32::from(o.x), f32::from(o.y)),
             (f32::from(max.x), f32::from(max.y)),
-            (f32::from(view.width), f32::from(view.height)),
+            (f32::from(seen.width), f32::from(seen.height)),
             step,
         );
         let to = point(px(x), px(y));
@@ -261,7 +266,7 @@ fn scrolls<A: gpui::Action>(
             ScrollKey::Bottom => target.scroll_to_end(to),
             _ => target.set_offset(to),
         }
-        window.refresh();
+        cx.notify(view);
     }
 }
 

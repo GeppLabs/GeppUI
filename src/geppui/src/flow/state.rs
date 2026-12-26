@@ -147,7 +147,9 @@ impl FlowState {
     /// scroll away, by however little, is not there any more.
     ///
     /// A flow that is not higher than its view is at both ends. A program that stays at either asks
-    /// for one first, and that one wins: whoever goes there is not at the other.
+    /// for one first, and that one wins: whoever goes there is not at the other. Before the first
+    /// frame a flow is at the start, unless it has a place to come back to
+    /// ([`FlowState::scrolled`]) or was sent to one, and at the end only when it was sent there.
     pub fn is_at_start(&self) -> bool {
         let own = self.0.borrow();
         match own.goes {
@@ -175,6 +177,12 @@ impl FlowState {
     /// Whether the next frame has room for the bar, in a flow that gives it some only as it needs it.
     pub(super) fn has_bar(&self) -> bool {
         self.0.borrow().gutter.is_taken()
+    }
+
+    /// The host says whether the next frame has room for the bar. What needed the room before says
+    /// nothing of what the parts need after that.
+    pub(super) fn forget_bar(&self) {
+        self.0.borrow_mut().gutter = Gutter::default();
     }
 
     /// Scrolls so that `by` more window pixels are above the view, as far as is known; whether it

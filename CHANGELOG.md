@@ -2,6 +2,15 @@
 
 One entry per delivered version. The workspace version in `Cargo.toml` equals the first heading below.
 
+## 0.1.14
+
+- **A scroll by the keys or the bar asks for the view that scrolls, not for the whole window:** a cached view beside it is not drawn again. So does a press on the bar, the drag of its thumb and its end, in a scroll area, a `flow`, a list and the open list of a `select`. The wheel did so before. A bar that a program draws itself with `scrollbar` belongs in the view that draws what it scrolls.
+- **A program that calls `scroll::on_scroll_keys` must change:** it takes one argument more, the last one, which is the view to draw again after a step. While that view is drawn it is `window.current_view()`.
+- **A caret that is out of sight wakes nobody.** A text field or a code editor that has the focus and was scrolled away, by what holds it, goes on having it; its caret blinks again where it is back in view. The same goes for the caret of an editor that its own sideways scroll took out of the text. Before, the window was drawn twice in a second for a caret that nobody saw.
+- `part_ids` gives an element the ids that it has in a part of a `flow`. A content that a program draws in a scroll area while it is small, and in a `flow` as it grows, keeps what is open or scrolled in it when both have the same id and one component draws them: `flow` says how. How far the content itself is scrolled is not carried over.
+- A `flow` that gives its bar room only as it needs it (`Flow::auto_gutter`) begins anew after a frame in which it did not. Before, it could keep the room of a bar that nothing needs, by what it knew from before that frame.
+- `FlowState::is_at_start` says what it answers before the first frame.
+
 ## 0.1.13
 
 - A new component, `flow`: a long column of parts of any height, such as texts, fields and pictures, of which only those in view are built. A program gives a `FlowParts` (the count, a stable key for each part, about how high one is, and its element), keeps a `FlowState` and draws `flow` with both. A frame costs what is in view, whatever the number of parts; a change of the parts or of the width reads each part once, besides what `FlowParts::indices_of` reads. Its bar, its gutter and its keys are those of a `scroll_area`. The first frame is full however poor the estimates are; only where a great many parts turn out to have next to no height it takes the next frames too. What is in view stays where it is when parts above it come, go or change height. A `flow` needs a height or a maximum height; without one it is as high as its parts and builds them all. For rows that a person chooses among there is `list`, and for content that is small enough to build whole `scroll_area`, as before.

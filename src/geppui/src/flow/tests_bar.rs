@@ -108,6 +108,29 @@ fn a_bar_goes_with_what_needed_it(cx: &mut TestAppContext) {
     view.assert_quiet();
 }
 
+/// What needed the bar before the program gave it its room says nothing of what needs it after that:
+/// parts that fit without it have none, though they are no lower than those beside it were.
+#[gpui::test]
+fn a_bar_that_is_always_there_leaves_no_trace(cx: &mut TestAppContext) {
+    let parts = Parts::new(1, 0.0);
+    parts.ratio.set(Some(300.0 / 204.0));
+    let mut view = page(cx, &parts);
+    let mut width = |keeps_bar: bool| {
+        view.update(|page, _, cx| {
+            page.keeps_bar = keeps_bar;
+            cx.notify();
+        });
+        view.assert_quiet();
+        view.bounds("part-0").size.width
+    };
+    assert_eq!(width(false), px(285.0), "they need it");
+    parts.ratio.set(None);
+    parts.are(|_| 196.0);
+    assert_eq!(width(false), px(285.0), "they may need it still");
+    assert_eq!(width(true), px(285.0));
+    assert_eq!(width(false), px(300.0), "they do not");
+}
+
 /// What the first of them takes the parts to be would bring a bar that nothing needs, and nothing
 /// would get lower beside it.
 #[gpui::test]

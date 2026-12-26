@@ -196,6 +196,8 @@ pub(super) struct Page {
     pub stays_at_end: bool,
     /// The same of the start.
     pub stays_at_start: bool,
+    /// The bar has its room whatever the parts need.
+    pub keeps_bar: bool,
     /// The program tells of other parts in every draw.
     pub edits: bool,
     pub focus: FocusHandle,
@@ -213,6 +215,7 @@ impl Page {
             overscan: 0.0,
             stays_at_end: false,
             stays_at_start: false,
+            keeps_bar: false,
             edits: false,
             focus,
         }
@@ -234,7 +237,7 @@ impl Render for Page {
         let keys = self.parts.keys.borrow();
         let held = keys.iter().position(|key| Some(*key) == self.held);
         let items = flow("items", &self.state, self.parts.clone())
-            .auto_gutter()
+            .when(!self.keeps_bar, |items| items.auto_gutter())
             .keyboard(&self.focus, Role::ScrollView, "Items")
             .holds(held)
             .overscan(self.overscan);

@@ -2514,12 +2514,9 @@ impl Element for EditorElement {
 
         // The carets on screen while the view has the focus, as the library's blink rule
         // draws them.
-        let blink = editor
-            .blink
-            .caret(focused && !carets.is_empty(), now, window, cx);
-        if !blink.shown() {
-            carets.clear();
-        }
+        carets.retain(|caret| focused && text.intersects(caret));
+        let blink = editor.blink.caret(&carets, now, window, cx);
+        carets.retain(|_| blink.shown());
         let dragging_bar = match &editor.drag {
             Some(Drag::Thumb { vertical, .. }) => Some(*vertical),
             _ => None,

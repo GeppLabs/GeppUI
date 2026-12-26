@@ -283,7 +283,8 @@ pub struct Scrollbar {
 
 /// The `axis` bar of `target`, drawn along the right (vertical) or bottom (horizontal) edge
 /// of the element's box. Place it as the last child of the container, absolutely positioned
-/// over its whole box.
+/// over its whole box, in the view that draws what `target` scrolls: a press on the bar and its
+/// drag draw that view again.
 pub fn scrollbar(
     id: impl Into<ElementId>,
     target: Rc<dyn ScrollTarget>,
@@ -521,13 +522,11 @@ impl Scrollbar {
     /// The pointer on the bar: presses, the thumb's drag and its hover.
     fn listen(&self, bar: BarLayout, frame: &BarFrame, hitbox: Hitbox, window: &mut Window) {
         let vertical = self.axis == Axis::Vertical;
+        let view = window.current_view();
         let origin = frame.bounds.origin;
-        let along = move |p: Point<Pixels>| {
-            f32::from(if vertical {
-                p.y - origin.y
-            } else {
-                p.x - origin.x
-            })
+        let along = move |p: Point<Pixels>| match vertical {
+            true => f32::from(p.y - origin.y),
+            false => f32::from(p.x - origin.x),
         };
         let step = f32::from(frame.m.px(self.style.step));
         let hover_matters = self.style.thumb_hover != self.style.thumb_color;
@@ -554,12 +553,12 @@ impl Scrollbar {
                     scroll_by(target.as_ref(), vertical, press, step);
                 }
             }
-            window.refresh();
+            cx.notify(view);
         });
         let target = self.target.clone();
         let state = frame.state.clone();
         let move_hitbox = hitbox.clone();
-        window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, _| {
+        window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
             if phase != DispatchPhase::Bubble {
                 return;
             }
@@ -567,7 +566,7 @@ impl Scrollbar {
             if let Some(grab) = grab {
                 if e.pressed_button != Some(MouseButton::Left) {
                     state.borrow_mut().grab = None;
-                    window.refresh();
+                    cx.notify(view);
                     return;
                 }
                 if let Some((_, thumb)) = bar.thumb {
@@ -581,7 +580,7 @@ impl Scrollbar {
                         bar.max,
                     );
                     drag(target.as_ref(), vertical, to, bar.max);
-                    window.refresh();
+                    cx.notify(view);
                 }
                 return;
             }
@@ -591,17 +590,17 @@ impl Scrollbar {
                 let changed = state.borrow().over_thumb != over;
                 if changed {
                     state.borrow_mut().over_thumb = over;
-                    window.refresh();
+                    cx.notify(view);
                 }
             }
         });
         let state = frame.state.clone();
-        window.on_mouse_event(move |e: &MouseUpEvent, phase, window, _| {
+        window.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
             if phase == DispatchPhase::Bubble
                 && e.button == MouseButton::Left
                 && state.borrow_mut().grab.take().is_some()
             {
-                window.refresh();
+                cx.notify(view);
             }
         });
     }

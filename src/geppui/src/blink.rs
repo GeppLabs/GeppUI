@@ -2,8 +2,8 @@
 //! every field and editor of the application.
 //!
 //! The rule is here, for both controls ([`CaretBlink`]). A control with the focus and a caret
-//! to draw (not a selection in the text field, a caret on screen in the code editor) draws
-//! it:
+//! that can be seen (none in place of a selection in the text field, nor one that is scrolled
+//! away, in the control or with it, by what holds it) draws it:
 //! - blinking, in the window that is the active one, with reduced motion off: shown for
 //!   [`PHASE_MS`], hidden for as long, and so on from the moment the blink restarted;
 //! - steady, always shown, with reduced motion on or in a window that is not the active one;
@@ -20,8 +20,7 @@
 //! forgets them. Drawn again, they ask for their next phase. A control that paints no caret,
 //! a steady one or a held one takes its request back, and one that is no longer drawn never
 //! asks again: with no request left the timer is not armed again, so nothing wakes the
-//! application for a caret that does not blink. A control that still draws its blinking
-//! caret where nobody sees it (clipped by what holds it) keeps asking.
+//! application for a caret that does not blink, or that was scrolled out of sight.
 //!
 //! Nothing watches the window's activation. The UI framework draws a window again whenever
 //! it becomes or stops being the active one; in that draw the control finds the change,
@@ -52,7 +51,9 @@
 //! own and keep a rule of its own.
 use std::time::Duration;
 
-use gpui::{AnyWeakEntity, App, AppContext, Context, Entity, EntityId, Global, Window};
+use gpui::{
+    AnyWeakEntity, App, AppContext, Bounds, Context, Entity, EntityId, Global, Pixels, Window,
+};
 
 use crate::appearance;
 
@@ -109,11 +110,19 @@ impl CaretBlink {
         self.attended = attended;
     }
 
-    /// How the control draws its caret in a paint for the clock time `now`. `has_caret` says
-    /// whether it has one to draw at all: the focus, and a caret rather than a selection or
-    /// a caret outside its view.
-    pub(crate) fn caret(&self, has_caret: bool, now: f64, window: &Window, cx: &App) -> Caret {
+    /// How the control draws its carets in a paint for the clock time `now`, asked as it is
+    /// prepainted. They are at `places`: none without the focus, or with a selection in place of
+    /// the caret.
+    pub(crate) fn caret(
+        &self,
+        places: &[Bounds<Pixels>],
+        now: f64,
+        window: &Window,
+        cx: &App,
+    ) -> Caret {
         let appearance = appearance(cx);
+        let view = window.content_mask().bounds;
+        let has_caret = places.iter().any(|place| view.intersects(place));
         let steady = appearance.reduced_motion || !window.is_window_active();
         // A frozen clock never reaches the phase's end.
         let blinks = has_caret && !steady && !appearance.clock.frozen();

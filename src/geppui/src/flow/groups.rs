@@ -12,6 +12,7 @@ use gpui::{
     Window, point, px, relative, size,
 };
 
+use super::part_ids::{in_part, space};
 use super::{FlowParts, GroupKey, PartKey};
 
 /// Something of a frame in its place. Lengths are CSS pixels from the top of the view.
@@ -56,7 +57,7 @@ impl Groups {
             group.id.clone()
         };
         let mut ids: Vec<_> = groups.iter().map(of).collect();
-        ids.push(ElementId::Integer(key));
+        ids.push(space(key));
         ids
     }
 
@@ -114,7 +115,7 @@ pub(super) fn prepaint(
     for own in placed {
         let origin = bounds.origin + point(px(0.0), px((own.top - top) as f32 * scale));
         let laid = own.key.is_some();
-        in_part(own.key, window, |window| {
+        in_its_ids(own.key, window, |window| {
             if !laid {
                 let width = AvailableSpace::Definite(bounds.size.width);
                 let room = size(width, AvailableSpace::MinContent);
@@ -128,16 +129,15 @@ pub(super) fn prepaint(
 /// Paints them. Tab goes through a frame in the order that it is painted.
 pub(super) fn paint(placed: &mut [Placed], window: &mut Window, cx: &mut App) {
     for own in placed {
-        in_part(own.key, window, |window| own.element.paint(window, cx));
+        in_its_ids(own.key, window, |window| own.element.paint(window, cx));
     }
 }
 
-/// Runs `f` where the elements of the part `key` have their ids, in those of the groups around, so
-/// that one id in two parts names two elements, and a part that leaves takes nothing from the
-/// others.
-fn in_part<R>(key: Option<PartKey>, window: &mut Window, f: impl FnOnce(&mut Window) -> R) -> R {
+/// Runs `f` where the elements of the part `key` have their ids, in those of the groups around. A mark
+/// or a group has its own.
+fn in_its_ids<R>(key: Option<PartKey>, window: &mut Window, f: impl FnOnce(&mut Window) -> R) -> R {
     match key {
-        Some(key) => window.with_element_namespace(ElementId::Integer(key), f),
+        Some(key) => in_part(key, window, f),
         None => f(window),
     }
 }
