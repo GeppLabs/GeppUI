@@ -2,6 +2,10 @@
 
 One entry per delivered version. The workspace version in `Cargo.toml` equals the first heading below.
 
+## 0.1.12
+
+- Nothing in the library changes. The sample text of one test is in English now, so that a program that looks for its own texts in these files does not find one of them there.
+
 ## 0.1.11
 
 - **A long text with a right-to-left letter in it is laid out faster.** With thousands of different Chinese or Korean letters, `wrapped_text` had each of them laid out by itself, once for every new width. It asks for one letter of each such script now. A text of 60,000 bytes takes about 295 ms for its first frame instead of about 1,220, and about 155 ms for a new width instead of about 755. The framework, which does not begin such a text at its beginning, takes about 135 ms for the first. Every line ends where it ended.

@@ -319,7 +319,7 @@ const TEXTS: [&str; 9] = [
         "\u{1f600}\u{1f601}\u{1f602} a\u{1f603}b",
     ),
     concat!(
-        "Abrir \u{6587}\u{4ef6} \u{5e7}\u{5d5}\u{5d1}\u{5e5}.txt 12 \u{d30c}\u{c77c} ",
+        "Open \u{6587}\u{4ef6} \u{5e7}\u{5d5}\u{5d1}\u{5e5}.txt 12 \u{d30c}\u{c77c} ",
         "\u{1f44d} (\u{30c6}\u{30b9}\u{30c8})\u{ff1b}\u{20021}\u{20022} e\u{301}\u{4e2d}1",
         "\u{6587}-\u{5b57}",
     ),
