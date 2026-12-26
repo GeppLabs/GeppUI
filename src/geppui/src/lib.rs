@@ -29,6 +29,7 @@ pub mod flow;
 pub mod focus;
 pub mod icon;
 pub mod input_frame;
+mod kept_text;
 pub mod keymap;
 mod labels;
 pub mod layers;
@@ -81,6 +82,7 @@ pub use flow::{
 };
 pub use icon::{Icon, icon};
 pub use input_frame::{InputFrame, input_frame};
+pub use kept_text::{KeptText, kept_text};
 pub use keymap::{Binding, Keymap, KeymapError};
 pub use labels::{Labels, labels};
 pub use layers::{Band, Layer, layer};

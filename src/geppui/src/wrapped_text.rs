@@ -23,6 +23,7 @@ use gpui::{
 use breaks::{Breaks, widths};
 
 use crate::editor::words::turns;
+use crate::kept_text;
 
 mod breaks;
 
@@ -32,6 +33,8 @@ pub struct WrappedText {
     runs: Option<Vec<TextRun>>,
     /// The name of what is kept of it: where the program made it, or the one that it has.
     id: ElementId,
+    /// Whether its lines are held while it is drawn.
+    kept: bool,
 }
 
 /// `text`, which goes on to the next line where the element that it is in is not wider. It is the
@@ -47,6 +50,7 @@ pub fn wrapped_text(text: impl Into<SharedString>) -> WrappedText {
         text: text.into(),
         runs: None,
         id: ElementId::CodeLocation(*Location::caller()),
+        kept: false,
     }
 }
 
@@ -55,6 +59,15 @@ impl WrappedText {
     /// both laid out again in each frame, since each finds what was kept of the other.
     pub fn id(mut self, id: impl Into<ElementId>) -> Self {
         self.id = id.into();
+        self
+    }
+
+    /// Holds what it was laid out as while it is drawn, as [`kept_text`] does: for a view that is
+    /// drawn again while most of its texts stay what they were. The items of a list, made in one
+    /// place of the program, need names of their own ([`WrappedText::id`]): without them they have
+    /// one name, and gain nothing.
+    pub fn kept(mut self) -> Self {
+        self.kept = true;
         self
     }
 
@@ -91,8 +104,15 @@ impl WrappedText {
             .collect()
     }
 
-    /// The framework's element.
+    /// The framework's element, or the one that holds its lines.
     fn whole(self) -> AnyElement {
+        if self.kept {
+            let text = kept_text(self.id, self.text);
+            return match self.runs {
+                Some(runs) => text.runs(runs).into_any_element(),
+                None => text.into_any_element(),
+            };
+        }
         match self.runs {
             Some(runs) => StyledText::new(self.text)
                 .with_runs(runs)
@@ -432,6 +452,7 @@ impl Element for Lines {
                 text: self.0.text.clone(),
                 runs: self.0.runs.take(),
                 id: self.0.id.clone(),
+                kept: self.0.kept,
             };
             let mut whole = whole.whole();
             return (whole.request_layout(window, cx), Drawn::Whole(whole));

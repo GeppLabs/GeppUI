@@ -2,6 +2,14 @@
 
 One entry per delivered version. The workspace version in `Cargo.toml` equals the first heading below.
 
+## 0.1.16
+
+- **A new component, `kept_text`:** a text for a view that is drawn again while most of its texts stay what they were. The framework lays a text out again after a frame in which its view was not drawn, although nothing in it changed, and one that is cut twice. This one holds its lines while it is shown, so only a text that changed is laid out. It is drawn as the framework draws a text there, and `KeptText::runs` gives its parts looks of their own. Its name is its own among the texts of the element that it is in: two with the same name gain nothing, and may be cut by the width of each other's place.
+- With `truncate`, a text in one font lays nothing out for another width, so a view of them can follow the edge that a person drags: the framework is only asked how wide a letter is that it did not measure yet. It is cut where the framework cuts it; with a font that moves some letters closer to each other, which on Windows is so only when it is asked to, the sign may stand a pixel or two beside that. A line with a letter that is written from the right is cut by the framework itself, as before.
+- `WrappedText::kept` does the same for a `wrapped_text`. Without it, that one stays as it was.
+- What is held takes memory while the text is shown: its lines and, of one that may be cut, the whole of it on one line. It is let go when the text or its looks change, and after the text is no longer shown.
+- Nothing else changes.
+
 ## 0.1.15
 
 - A new component, `fitting_row`: a row that shows its first items that fit whole, for what is good to have beside other things and can go. It takes the room that the elements beside it leave, never shortens an item and stops at the first that does not fit. `FittingRow::gap` sets the space between two items. What it leaves out is not painted, and neither the pointer, the keyboard nor assistive technology finds it.
