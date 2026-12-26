@@ -63,6 +63,15 @@ impl<D: Document> History<D> {
     pub fn redo_len(&self) -> usize {
         self.redo_stack.len()
     }
+    /// Every document this history can give back: the undo entries from the oldest, the redo
+    /// entries, and the before state of the open gesture. A consumer whose documents depend on
+    /// something else reads here what that must still allow. The current document is not in it,
+    /// which the next undo or redo puts here, nor what a [`Transaction`](crate::Transaction) has
+    /// beside its history: the committed document, the draft and Cancel's checkpoint.
+    pub fn held(&self) -> impl Iterator<Item = &D> {
+        let steps = self.undo_stack.iter().chain(&self.redo_stack);
+        steps.chain(&self.gesture)
+    }
     /// Opens a gesture with its before state (ignored while one is open).
     pub fn begin(&mut self, before: &D) {
         if self.gesture.is_none() {
@@ -112,5 +121,43 @@ impl<D: Document> History<D> {
         self.undo_stack.clear();
         self.redo_stack.clear();
         self.gesture = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    impl Document for u8 {
+        fn same(&self, other: &Self) -> bool {
+            self == other
+        }
+    }
+
+    /// Nothing that undo, redo or an aborted gesture gives back is missing from what is held, and
+    /// nothing that was dropped is still in it.
+    #[test]
+    fn held_has_everything_that_can_come_back() {
+        let mut history = History::with_limit(3);
+        for step in 1..=5 {
+            history.record(&(step - 1), &step);
+        }
+        assert_eq!(history.held().copied().collect::<Vec<u8>>(), [2, 3, 4]);
+        assert_eq!(history.undo(&5), Some(4));
+        assert_eq!(history.undo(&4), Some(3));
+        history.begin(&3);
+        assert_eq!(
+            history.held().copied().collect::<Vec<u8>>(),
+            [2, 5, 4, 3],
+            "undo, redo and the open gesture"
+        );
+        history.finish(&9);
+        assert_eq!(
+            history.held().copied().collect::<Vec<u8>>(),
+            [2, 3],
+            "a new intention forgets what redo had"
+        );
+        history.clear();
+        assert_eq!(history.held().count(), 0);
     }
 }

@@ -24,6 +24,7 @@ pub mod disclosure;
 pub mod editor;
 pub mod empty_state;
 mod field_words;
+pub mod fitting_row;
 pub mod flow;
 pub mod focus;
 pub mod icon;
@@ -74,6 +75,7 @@ pub use dialog::{Dialog, dialog};
 pub use disclosure::{Disclosure, disclosure};
 pub use editor::{CodeEditor, CodeEditorEvent, EditorColors, EditorLabels, EditorStyle};
 pub use empty_state::{EmptyState, empty_state};
+pub use fitting_row::{FittingRow, fitting_row};
 pub use flow::{
     Flow, FlowPart, FlowParts, FlowState, GroupKey, PartIds, PartKey, TabWay, flow, part_ids,
 };

@@ -1,12 +1,12 @@
 //! A host of its own built on GeppUI's public API only: a theme switch over the built-in
 //! themes and the host's own ([`setup`]), GeppUI's texts in the host's language, a text field
-//! whose select-all key the host rebound, buttons, badges, a popover, a dialog, a view with a
-//! field and a list that opens as a modal and comes back ([`items`]), an interruptible
-//! transition, a segmented control with a sliding indicator, and a widget board with a free
-//! area and a vertical stack (drag, resize, transfer with refusals, undo/redo, keyboard move,
-//! edit mode switched on and off, and announcements of each completed gesture in the host's
-//! language). A second window shows a virtual list of 100,000 rows, a tree of 1,000 folders and a
-//! flow of 5,000 notes ([`lists`]).
+//! whose select-all key the host rebound, buttons, badges, a row of the hints that fit, a
+//! popover, a dialog, a view with a field and a list that opens as a modal and comes back
+//! ([`items`]), an interruptible transition, a segmented control with a sliding indicator, and a
+//! widget board with a free area and a vertical stack (drag, resize, transfer with refusals,
+//! undo/redo, keyboard move, edit mode switched on and off, and announcements of each completed
+//! gesture in the host's language). A second window shows a virtual list of 100,000 rows, a tree of
+//! 1,000 folders and a flow of 5,000 notes ([`lists`]).
 #![forbid(unsafe_code)]
 
 use std::rc::Rc;
@@ -19,7 +19,7 @@ mod setup;
 use board::{Kind, Model, Zone, refusal_text};
 use geppui::{
     AnchorHandle, Dialog, GeppuiAssets, Metrics, Rect, Segment, TextField, Transition,
-    anchor_probe, badge, button, dialog, icon_button, menu_item,
+    anchor_probe, badge, button, dialog, fitting_row, icon_button, menu_item,
     motion::{self, duration},
     popover, segmented, select, spaced_text,
     views::View,
@@ -38,6 +38,9 @@ use gpui::{
 };
 
 // ---- the demo window ----------------------------------------------------------------------
+
+/// What the row of hints says, the most useful first.
+const HINTS: [&str; 3] = ["Ctrl+S salva", "Ctrl+Z desfaz", "F1 ajuda"];
 
 struct Demo {
     open: bool,
@@ -395,6 +398,14 @@ impl Render for Demo {
                     .gap(m.px(6.0))
                     .child(badge("Rascunho").id("draft").color(t.warning))
                     .child(badge("20 itens").id("count")),
+            )
+            // What is left of the row goes to the hints, as many as fit whole.
+            .child(
+                div()
+                    .flex()
+                    .w(m.px(280.0))
+                    .child(div().flex_none().child("3 alterações"))
+                    .child(fitting_row().gap(6.0).children(HINTS.map(badge))),
             )
             .child(
                 div().relative().h(m.px(40.0)).child(

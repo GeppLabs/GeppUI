@@ -2,6 +2,12 @@
 
 One entry per delivered version. The workspace version in `Cargo.toml` equals the first heading below.
 
+## 0.1.15
+
+- A new component, `fitting_row`: a row that shows its first items that fit whole, for what is good to have beside other things and can go. It takes the room that the elements beside it leave, never shortens an item and stops at the first that does not fit. `FittingRow::gap` sets the space between two items. What it leaves out is not painted, and neither the pointer, the keyboard nor assistive technology finds it.
+- `geppui_board::History::held` gives every document that undo, redo and an aborted gesture can bring back, for a program whose documents depend on something that can change while they are kept, such as the kinds of widget that it has.
+- Nothing that was there changes.
+
 ## 0.1.14
 
 - **A scroll by the keys or the bar asks for the view that scrolls, not for the whole window:** a cached view beside it is not drawn again. So does a press on the bar, the drag of its thumb and its end, in a scroll area, a `flow`, a list and the open list of a `select`. The wheel did so before. A bar that a program draws itself with `scrollbar` belongs in the view that draws what it scrolls.
