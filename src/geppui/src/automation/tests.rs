@@ -133,6 +133,7 @@ fn what_an_element_says_of_itself_is_in_its_node() {
         .automation_id("notes-row")
         .accessible(Role::TreeItem, "notes.md")
         .accessible_description("Changed")
+        .accessible_value("text")
         .accessible_selected(true)
         .accessible_expanded(false)
         .accessible_toggled(Toggled::Mixed)
@@ -151,6 +152,7 @@ fn what_an_element_says_of_itself_is_in_its_node() {
     assert_eq!(node.author_id(), Some("notes-row"));
     assert_eq!(node.label(), Some("notes.md"));
     assert_eq!(node.description(), Some("Changed"));
+    assert_eq!(node.value(), Some("text"));
     assert_eq!(node.is_selected(), Some(true));
     assert_eq!(node.is_expanded(), Some(false));
     assert_eq!(node.toggled(), Some(Toggled::Mixed));

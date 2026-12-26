@@ -9,7 +9,7 @@ use gpui::{
 use super::{ClickHandler, PressState, pressable};
 use crate::keymap::controls::pressable::CONTEXT;
 use crate::testing::ViewTest;
-use crate::{Keymap, TextField};
+use crate::{AutomationId, Keymap, TextField};
 
 /// A host holding the focus at first, moving it with Tab, with one pressable `go` (a toggle
 /// when `toggle` is set) and, inside a second pressable `row`, a text field.
@@ -291,9 +291,7 @@ impl Render for Still {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div().p(px(10.0)).child(
             crate::button::titled(
-                crate::AutomationId::automation_id(div(), "still")
-                    .w(px(60.0))
-                    .h(px(20.0)),
+                div().automation_id("still").w(px(60.0)).h(px(20.0)),
                 "still",
                 Some("A tooltip".into()),
             )
@@ -399,4 +397,33 @@ fn a_tooltip_with_a_caption_has_a_widest_and_two_lines(cx: &mut TestAppContext) 
         );
     }
     assert_eq!(over("plain"), None, "one without it stays as it was");
+}
+
+/// A tooltip of this text, in the room that it asks for.
+struct Told(String);
+
+impl Render for Told {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let tooltip = super::tooltip_view(self.0.clone(), cx);
+        div()
+            .size_full()
+            .flex()
+            .items_start()
+            .child(div().automation_id("told").flex_none().child(tooltip))
+    }
+}
+
+#[gpui::test]
+fn a_tooltip_is_never_wider_than_the_window(cx: &mut TestAppContext) {
+    let mut told = |text: String| {
+        let mut view = ViewTest::open(cx, (800.0, 300.0), |_, _| Told(text));
+        view.bounds("told").size
+    };
+    let short = told("A name".into());
+    assert!(short.width < px(100.0), "{short:?}");
+    for letter in ["a", "\u{5d0}"] {
+        let long = told(letter.repeat(400));
+        assert!(long.width <= px(800.0 - 16.0), "{letter}: {long:?}");
+        assert!(long.height > short.height * 2.0, "{letter}: {long:?}");
+    }
 }

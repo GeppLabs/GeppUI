@@ -30,7 +30,7 @@ impl Announce {
         E: Accessible + Element + ParentElement,
     {
         let message: SharedString = message.into();
-        self.say(element.child(message.clone()), message)
+        self.say(element.child(crate::wrapped_text(message.clone())), message)
     }
 
     /// `element`, which shows `message` in a way of its own, with the role, the name and the
@@ -54,7 +54,7 @@ impl Announce {
         element
             .accessible(role, message.clone())
             // A label is read by its value.
-            .when(role == Role::Label, |el| el.aria_value(message))
+            .when(role == Role::Label, |el| el.accessible_value(message))
             .accessible_live(live)
     }
 }

@@ -36,9 +36,8 @@ use gpui::{
     Focusable, Font, FontStyle, FontWeight, GlobalElementId, Hitbox, HitboxBehavior,
     InspectorElementId, InteractiveElement, IntoElement, LayoutId, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, ParentElement, PathBuilder, Pixels, Point, Render, ScrollEvent,
-    ShapedLine, SharedString, StatefulInteractiveElement, Style, Styled, TextAlign, TextRun,
-    UTF16Selection, UnderlineStyle, WeakEntity, Window, div, fill, outline, point,
-    prelude::FluentBuilder, px, relative, size,
+    ShapedLine, SharedString, Style, Styled, TextAlign, TextRun, UTF16Selection, UnderlineStyle,
+    WeakEntity, Window, div, fill, outline, point, prelude::FluentBuilder, px, relative, size,
 };
 
 use super::brackets;
@@ -60,6 +59,8 @@ mod find_widget;
 mod ids;
 mod keys;
 mod places;
+#[cfg(test)]
+mod tests_order;
 use crate::{Accessible, AutomationId, Metrics, appearance, metrics};
 use find_widget::FindState;
 
@@ -170,6 +171,7 @@ fn display_text(line: &str, window: Range<usize>, tab: usize) -> (String, Vec<Su
     let mut out = String::with_capacity(window.len());
     let mut substitutes = Vec::new();
     let mut visible = words::visible_column(line, window.start, tab);
+    let picture = words::pictures(line);
     for (at, c) in line[window].char_indices() {
         let next = words::next_visible(c, visible, tab);
         if c == '\t' {
@@ -180,7 +182,7 @@ fn display_text(line: &str, window: Range<usize>, tab: usize) -> (String, Vec<Su
                 shown: width,
             });
             out.extend(std::iter::repeat_n(' ', width));
-        } else if let Some(picture) = words::picture(c) {
+        } else if let Some(picture) = picture(c) {
             substitutes.push(Substitute {
                 at,
                 source: c.len_utf8(),
@@ -205,9 +207,10 @@ fn to_display(substitutes: &[Substitute], at: usize) -> usize {
 
 /// The window byte of display byte `shown`; inside a substitute, its nearer side.
 fn from_display(substitutes: &[Substitute], shown: usize) -> usize {
-    let mut extra = 0usize;
+    // How much longer the text and the substitutes before are; a mark can be the shorter one.
+    let (mut longer, mut before) = (0, 0);
     for s in substitutes {
-        let start = s.at + extra;
+        let start = s.at + longer - before;
         if shown <= start {
             break;
         }
@@ -218,9 +221,9 @@ fn from_display(substitutes: &[Substitute], shown: usize) -> usize {
                 s.at + s.source
             };
         }
-        extra += s.shown - s.source;
+        (longer, before) = (longer + s.shown, before + s.source);
     }
-    shown - extra
+    shown + before - longer
 }
 
 /// How a run of a row is drawn.
@@ -1420,8 +1423,8 @@ impl CodeEditor {
         cx.notify();
     }
 
-    /// The accessible value: the primary caret's line (a whole document would be rebuilt
-    /// every frame).
+    /// The accessible value: the primary caret's line as it is shown (a whole document would be
+    /// rebuilt every frame).
     fn accessible_line(&self) -> SharedString {
         let shared = self.model.borrow();
         let b = shared.doc.buffer();
@@ -1430,7 +1433,7 @@ impl CodeEditor {
         while !line.is_char_boundary(end) {
             end -= 1;
         }
-        SharedString::from(line[..end].to_owned())
+        words::shown(line, end).into()
     }
 }
 
@@ -1605,7 +1608,7 @@ impl Render for CodeEditor {
             .automation_id(self.id.clone())
             .accessible_role(gpui::Role::MultilineTextInput)
             .when_some(self.label.clone(), |el, label| el.accessible_name(label))
-            .aria_value(self.accessible_line())
+            .accessible_value(self.accessible_line())
             .map(|el| crate::focus::track(el, &self.focus, window))
             .key_context(self.key_context())
             .map(|el| Self::editor_actions(el, cx))
@@ -3020,16 +3023,24 @@ mod tests {
         // A window keeps the line's tab stops.
         let (shown, _) = display_text("ab\tc", 1..4, 4);
         assert_eq!(shown, "b  c");
-        // What would turn the text after it is a mark; what only says where a word goes is not.
-        for c in ['\u{202a}', '\u{202e}', '\u{2066}', '\u{2069}'] {
+        // What changes the order of the text without being seen is a mark of its own place.
+        for c in ['\u{202a}', '\u{202e}', '\u{2066}', '\u{200e}', '\u{200f}'] {
             let (shown, subs) = display_text(&format!("a{c}bc"), 0..6, 4);
             assert_eq!(shown, "a\u{fffd}bc");
             assert_eq!([1, 4, 5].map(|at| to_display(&subs, at)), [1, 4, 5]);
             assert_eq!([1, 2, 3, 4].map(|at| from_display(&subs, at)), [1, 1, 4, 4]);
         }
-        let marks = "\u{5d0}\u{200f}\u{200e}!";
-        let (shown, subs) = display_text(marks, 0..marks.len(), 4);
-        assert_eq!((shown.as_str(), subs.len()), (marks, 0));
+        // So is a blank letter, where the line has a right-to-left one, in the window or before
+        // it. This one takes a byte more than its mark.
+        let blank = "\u{5d0}\u{1d159}bc";
+        let (shown, subs) = display_text(blank, 2..8, 4);
+        assert_eq!(shown, "\u{fffd}bc");
+        assert_eq!([0, 4, 5, 6].map(|at| to_display(&subs, at)), [0, 3, 4, 5]);
+        assert_eq!(
+            [0, 1, 2, 3, 5].map(|at| from_display(&subs, at)),
+            [0, 0, 4, 4, 6]
+        );
+        assert_eq!(display_text(&blank[2..], 0..6, 4).0, blank[2..]);
         assert_eq!(utf8_in("a😀b", 1..3), 1..5);
     }
 

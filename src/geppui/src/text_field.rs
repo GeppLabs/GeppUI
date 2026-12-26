@@ -577,7 +577,7 @@ impl Render for TextField {
             .automation_id(self.id.clone())
             .accessible_role(gpui::Role::TextInput)
             .when_some(self.label.clone(), |el, label| el.accessible_name(label))
-            .aria_value(self.drawn())
+            .accessible_value(self.drawn())
             .when(!self.placeholder.is_empty(), |el| {
                 el.aria_placeholder(self.placeholder.clone())
             })

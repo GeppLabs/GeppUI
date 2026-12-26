@@ -169,10 +169,18 @@ pub trait Accessible: StatefulInteractiveElement {
         describe(self, move |d| d.description = Some(description)).aria_description(text)
     }
 
+    /// What the element holds, read by assistive technology after its name: the text of a field,
+    /// the chosen option.
+    fn accessible_value(self, value: impl Into<SharedString>) -> Self {
+        let value: SharedString = value.into();
+        let text = value.clone();
+        describe(self, move |d| d.value = Some(value)).aria_value(text)
+    }
+
     /// Whether assistive technology says the element's name when the element comes or its name
     /// changes: after what is being said ([`Live::Polite`]) or at once ([`Live::Assertive`]).
     /// The element needs a role and a name. A [`Role::Label`] is said by its value instead, so
-    /// it needs `aria_value` too; on macOS that goes for every role. It holds for every named
+    /// it needs a value too; on macOS that goes for every role. It holds for every named
     /// element inside as well, unless that one asks for [`Live::Off`], so it belongs on a
     /// message and not on a panel.
     ///
@@ -244,6 +252,7 @@ pub(crate) struct Description {
     pub role: Option<Role>,
     pub name: Option<SharedString>,
     pub description: Option<SharedString>,
+    pub value: Option<SharedString>,
     pub live: Option<Live>,
     pub selected: Option<bool>,
     pub expanded: Option<bool>,

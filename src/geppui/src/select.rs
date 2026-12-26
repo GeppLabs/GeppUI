@@ -257,7 +257,7 @@ impl RenderOnce for Select {
             .automation_id(self.id.clone())
             .accessible_role(Role::ComboBox)
             .when_some(self.label.clone(), |el, label| el.accessible_name(label))
-            .aria_value(current.clone())
+            .accessible_value(current.clone())
             .accessible_expanded(open)
             .when(self.disabled, |el| {
                 focus::takes_press(el.accessible_disabled().opacity(DIMMED))

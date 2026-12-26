@@ -1,5 +1,5 @@
-//! What a text that comes from outside is shown as ([`own_order`]), and a single-line label with
-//! CSS `letter-spacing` ([`spaced_text`]).
+//! What a text that comes from outside is shown as ([`own_order`], [`own_lines`]), and a
+//! single-line label with CSS `letter-spacing` ([`spaced_text`]).
 //!
 //! GPUI has no letter-spacing. The line is shaped once (keeping kerning) and each glyph is
 //! painted with an extra offset of `spacing × glyph index`, as spacing is added
@@ -9,17 +9,53 @@ use gpui::{
     canvas, point, px,
 };
 
-use crate::editor::words::reorders;
+use crate::editor::words::{blank, unseen, unseen_in};
 use crate::metrics::Metrics;
 
-/// `text` as it is to be shown when it comes from outside, such as a file's name: each character
-/// that turns the direction of the text after it is a mark, U+FFFD. The mark takes as many bytes,
-/// so a place in the one is the same place in the other.
+/// `text` as it is to be shown when it comes from outside and is one line, such as a file's name:
+/// each character of it in its own place. One that is not seen and could move, cover or hide the
+/// others ([`unseen_in`]) is a mark, U+FFFD; a tab stays. A line break is a mark too.
+///
+/// It is one character for one, so a place counted in characters is the same in both. In bytes it
+/// is not: a control character takes one or two, U+061C and U+070F two, U+1D159 four, and the mark
+/// three. The bytes of a part, for its colour, are counted in what this function gives.
 pub fn own_order(text: impl Into<SharedString>) -> SharedString {
     let text = text.into();
-    match text.contains(reorders) {
-        true => text.replace(reorders, "\u{fffd}").into(),
-        false => text,
+    if !text.contains(raw) {
+        return text;
+    }
+    let mut shown = String::with_capacity(text.len());
+    mark(&text, |_, _| false, &mut shown);
+    shown.into()
+}
+
+/// [`own_order`] for a text of more than one line, such as a commit's message: its line breaks
+/// stay, U+000A with or without U+000D before it.
+pub fn own_lines(text: impl Into<SharedString>) -> SharedString {
+    let text = text.into();
+    if !text.contains(raw) {
+        return text;
+    }
+    let stays = |c, rest: &str| c == '\n' || (c == '\r' && rest.starts_with('\n'));
+    let mut shown = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        mark(line, stays, &mut shown);
+    }
+    shown.into()
+}
+
+/// Whether a text with `c` in it has to be looked at: any other one is shown as it is.
+fn raw(c: char) -> bool {
+    c != '\t' && (unseen(c) || blank(c))
+}
+
+/// Puts `line` into `shown` with a mark for each character that is not to be drawn as it is
+/// ([`unseen_in`]) but a tab and those that stay: `stays` gets a character and what follows it.
+fn mark(line: &str, stays: impl Fn(char, &str) -> bool, shown: &mut String) {
+    let unseen = unseen_in(line);
+    for (at, c) in line.char_indices() {
+        let mark = c != '\t' && unseen(c) && !stays(c, &line[at + c.len_utf8()..]);
+        shown.push(if mark { '\u{fffd}' } else { c });
     }
 }
 
@@ -203,24 +239,87 @@ impl RenderOnce for SpacedText {
 
 #[cfg(test)]
 mod tests {
-    use super::own_order;
+    use super::{own_lines, own_order};
+
+    /// What is a mark in a text from outside, from the first to the last of each range.
+    const MARKED: [(char, char); 9] = [
+        // The control characters, but the tab.
+        ('\0', '\u{8}'),
+        ('\n', '\u{1f}'),
+        ('\u{7f}', '\u{9f}'),
+        // The letters that are not seen.
+        ('\u{61c}', '\u{61c}'),
+        ('\u{70f}', '\u{70f}'),
+        ('\u{200e}', '\u{200f}'),
+        // The separators of lines and paragraphs, and what turns the text after it.
+        ('\u{2028}', '\u{202e}'),
+        ('\u{2066}', '\u{206f}'),
+        // What sets a note between the lines.
+        ('\u{fff9}', '\u{fffb}'),
+    ];
 
     #[test]
-    fn what_turns_a_text_is_a_mark_of_as_many_bytes() {
-        let name = "photo\u{202e}gpj.exe";
-        let shown = own_order(name);
-        assert_eq!((shown.len(), &*shown), (name.len(), "photo\u{fffd}gpj.exe"));
-        for c in ('\u{202a}'..='\u{202e}').chain('\u{2066}'..='\u{2069}') {
-            assert_eq!(own_order(format!("a{c}{c}b")), "a\u{fffd}\u{fffd}b");
+    fn what_moves_covers_or_hides_a_text_is_a_mark() {
+        assert_eq!(own_order("photo\u{202e}gpj.exe"), "photo\u{fffd}gpj.exe");
+        assert_eq!(own_order("a\u{85}\u{85}b"), "a\u{fffd}\u{fffd}b");
+        for c in '\0'..='\u{ffff}' {
+            let marked = MARKED
+                .iter()
+                .any(|(first, last)| (*first..=*last).contains(&c));
+            let expected = if marked { '\u{fffd}' } else { c };
+            assert_eq!(own_order(c.to_string()), expected.to_string(), "{c:?}");
         }
-        // What only says where a word goes stays, and so does a text without any.
         for text in [
             "",
-            "\u{5d0}\u{200f}\u{61c}!",
-            "\u{2065}\u{206a}\u{2029}\u{202f}",
+            "\u{5d0}!",
+            "\u{6cc}\u{200c}\u{62e}\u{200d}\u{200b}",
+            "a\tb",
         ] {
             assert_eq!(own_order(text), text);
+            assert_eq!(own_lines(text), text);
         }
+    }
+
+    /// Such a letter does what U+200E does where the text has a right-to-left one.
+    #[test]
+    fn a_blank_letter_is_a_mark_beside_a_right_to_left_one() {
+        for c in [
+            '\u{115f}',
+            '\u{1160}',
+            '\u{2800}',
+            '\u{3164}',
+            '\u{ffa0}',
+            '\u{1d159}',
+        ] {
+            for (before, after) in [("\u{5d0}", "1 - 2"), ("1 - 2", " \u{645}")] {
+                let shown = format!("{before}\u{fffd}{after}");
+                assert_eq!(own_order(format!("{before}{c}{after}")), shown);
+                // In a text of more than one line, that is one of the same line.
+                let text = format!("a{c}b\r\n{before}{c}{after}\n{c}");
+                assert_eq!(own_lines(text), format!("a{c}b\r\n{shown}\n{c}"));
+            }
+            // Old Korean, and a pattern of Braille.
+            let alone = format!("\u{1112}{c}\u{11ab} \u{2801}{c}!");
+            assert_eq!(own_order(alone.clone()), alone);
+        }
+    }
+
+    #[test]
+    fn a_text_of_more_than_one_line_keeps_its_line_breaks() {
+        for (text, lines) in [
+            ("a\nb\n", "a\nb\n"),
+            ("a\r\nb", "a\r\nb"),
+            ("a\rb\r", "a\u{fffd}b\u{fffd}"),
+            ("a\r\r\nb", "a\u{fffd}\r\nb"),
+            (
+                "a\u{b}b\u{c}c\u{85}d\u{2028}",
+                "a\u{fffd}b\u{fffd}c\u{fffd}d\u{fffd}",
+            ),
+            ("\u{202e}a\nb\tc", "\u{fffd}a\nb\tc"),
+        ] {
+            assert_eq!(own_lines(text), lines, "{text:?}");
+        }
+        assert_eq!(own_order("a\r\nb"), "a\u{fffd}\u{fffd}b");
     }
 
     #[test]

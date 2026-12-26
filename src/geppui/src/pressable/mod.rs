@@ -231,7 +231,11 @@ impl Render for TooltipView {
             .text_color(t.text)
             .shadow(vec![m.shadow(t.shadow_popover)])
             .map(|el| match self.caption.clone() {
-                None => el.child(self.text.clone()).into_any_element(),
+                // One that is wider than the window goes on in the next line.
+                None => el
+                    .max_w(window.viewport_size().width - m.px(16.0))
+                    .child(crate::wrapped_text(self.text.clone()))
+                    .into_any_element(),
                 Some(caption) => el
                     .automation_id(format!("{}-tooltip", caption.owner))
                     .flex()

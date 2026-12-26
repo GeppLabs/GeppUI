@@ -1,6 +1,7 @@
 //! Word and column rules of a code editor: character classes, words on a
 //! line, word motions and deletions, and visible columns (tab stops, wide characters).
 //! Columns here are byte offsets inside one line.
+use std::cell::LazyCell;
 
 /// The default word separators.
 pub const WORD_SEPARATORS: &str = "`~!@#$%^&*()-=+[{]}\\|;:'\",.<>/?";
@@ -239,22 +240,81 @@ pub fn turns(c: char) -> bool {
     )
 }
 
-/// Whether `c` turns the direction of the text after it, without being seen: a text with one is
-/// shown in another order than its own.
+/// Whether `c` changes the order in which a text is shown, without being seen: it turns the
+/// direction of the text after it, or it is a letter of one direction that is not drawn (U+200E,
+/// U+200F, U+061C, and U+070F of the Syriac script), after which numbers and signs can stand in
+/// other places. So are U+206A to U+206F, which asked for other digits and other shapes of the
+/// letters after them, and which nothing is to use any more, and U+FFF9 to U+FFFB, which set a
+/// note between the lines: in a text of one line they part a number.
 pub fn reorders(c: char) -> bool {
-    matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+    matches!(
+        c,
+        '\u{61c}'
+            | '\u{70f}'
+            | '\u{200e}'..='\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2066}'..='\u{206f}'
+            | '\u{fff9}'..='\u{fffb}'
+    )
 }
 
-/// What stands for a character that is not drawn as it is: the picture of a control character, and
-/// a mark for one that [`reorders`] the text.
+/// Whether `c` is a letter that goes from the left to the right and of which nothing is seen: the
+/// fillers of the Korean script, the empty pattern of Braille and the empty note. In a line with a
+/// right-to-left letter it does what U+200E does. In any other one it moves nothing, and has its
+/// uses.
+pub fn blank(c: char) -> bool {
+    matches!(
+        c,
+        '\u{115f}' | '\u{1160}' | '\u{2800}' | '\u{3164}' | '\u{ffa0}' | '\u{1d159}'
+    )
+}
+
+/// Whether `c` is a control character, or separates lines or paragraphs (U+2028, U+2029). Nothing
+/// is drawn for one, and the system puts what follows some of them on a new line: where the text
+/// has one line, that is over its beginning.
+pub fn control(c: char) -> bool {
+    c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')
+}
+
+/// Whether a text from outside is not to be drawn with `c` as it is: `c` [`reorders`] it, or is a
+/// [`control`]. Who draws the text says what becomes of a tab and of a line break.
+pub fn unseen(c: char) -> bool {
+    control(c) || reorders(c)
+}
+
+/// Which characters of `line`, a text from outside, are not to be drawn as they are: those that
+/// are [`unseen`], and the [`blank`] ones if it has a right-to-left letter. It is looked through
+/// for such a letter once, and only for a blank one.
+pub fn unseen_in(line: &str) -> impl Fn(char) -> bool {
+    let turned = LazyCell::new(|| line.contains(turns));
+    move |c| unseen(c) || (blank(c) && *turned)
+}
+
+/// What stands for a character that is not drawn as it is: the picture of a control character that
+/// has one, and a mark for any other one that is [`unseen`].
 pub fn picture(c: char) -> Option<char> {
     match c {
         // Control Pictures: U+2400 + code, and U+2421 for DEL.
         '\0'..='\u{1f}' => char::from_u32(0x2400 + c as u32),
         '\u{7f}' => Some('\u{2421}'),
-        c if reorders(c) => Some(char::REPLACEMENT_CHARACTER),
+        c if unseen(c) => Some(char::REPLACEMENT_CHARACTER),
         _ => None,
     }
+}
+
+/// [`picture`] for the characters of `line`: a [`blank`] one that is not to be drawn there
+/// ([`unseen_in`]) has a mark too.
+pub fn pictures(line: &str) -> impl Fn(char) -> Option<char> {
+    let unseen = unseen_in(line);
+    move |c| picture(c).or_else(|| unseen(c).then_some(char::REPLACEMENT_CHARACTER))
+}
+
+/// The first `end` bytes of `line` as the editor shows them there, but for its tabs: with what
+/// stands for each character that is not drawn as it is ([`pictures`]).
+pub fn shown(line: &str, end: usize) -> String {
+    let picture = pictures(line);
+    let shown = |c| picture(c).filter(|_| c != '\t').unwrap_or(c);
+    line[..end].chars().map(shown).collect()
 }
 
 /// The visible column after `c` at visible column `column`.
@@ -352,6 +412,20 @@ mod tests {
         assert_eq!(word_at("a  b", 1), (1, 3));
         assert_eq!(word_at("ab", 2), (0, 2));
         assert_eq!(word_at("", 0), (0, 0));
+    }
+
+    #[test]
+    fn a_character_that_nobody_sees_has_a_picture_or_a_mark() {
+        for (c, shown) in [
+            ('\u{1}', Some('\u{2401}')),
+            ('\u{7f}', Some('\u{2421}')),
+            ('\u{85}', Some('\u{fffd}')),
+            ('\u{202e}', Some('\u{fffd}')),
+            ('\u{3164}', None),
+            ('a', None),
+        ] {
+            assert_eq!(picture(c), shown, "{c:?}");
+        }
     }
 
     #[test]

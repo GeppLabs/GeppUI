@@ -2,19 +2,26 @@
 //! the panel plays `profile-enter`. A press on the backdrop or the close button dismisses.
 //! Like `showModal()`, focus moves inside when it opens (the first control, or the one the
 //! host names) and Tab cycles through the dialog's controls only: its layer is exclusive.
+//!
+//! A title takes three lines at most, so the close button and the content stay in the window
+//! however long a name in it is. A longer one ends with an ellipsis, and its tooltip has all of it.
 use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, ElementId, FocusHandle, InteractiveElement, IntoElement, ParentElement,
-    RenderOnce, SharedString, Styled, Window, div, prelude::FluentBuilder, px,
+    Pixels, RenderOnce, SharedString, Styled, TruncateFrom, Window, div, prelude::FluentBuilder,
+    px,
 };
 
 use crate::keymap::controls::dialog as dialog_keys;
 use crate::layers::{focus_next, focus_previous, has_keyboard, panel as panel_of};
 use crate::{
-    Accessible, AutomationId, Band, css_weight, icon_button, layer, metrics,
-    popover::enter_progress, scroll_area,
+    Accessible, AutomationId, Band, Metrics, css_weight, icon_button, layer, metrics,
+    popover::enter_progress, scroll_area, titled,
 };
+
+#[cfg(test)]
+mod tests;
 
 type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -145,6 +152,10 @@ impl RenderOnce for Dialog {
             .color(t.text_muted)
             .when_some(dismiss_close, |b, h| b.on_click(move |_, w, cx| h(w, cx)));
         let closes = self.on_dismiss.clone();
+        // What the title has beside the padding, the button and its gap, and the scroll bar.
+        let room = px(width) - m.border(1.0) * 2.0 - m.px(2.0 * 22.0 + 11.0 + 32.0 + 11.0);
+        let cut = is_cut(&self.title, room, m, window, cx);
+        let title = shown_title(&self.id, self.title.clone(), cut, m);
         layer(
             self.id.clone(),
             Band::DIALOG,
@@ -207,13 +218,7 @@ impl RenderOnce for Dialog {
                                                     .items_center()
                                                     .justify_between()
                                                     .gap(m.px(11.0))
-                                                    .child(
-                                                        div()
-                                                            .text_size(m.px(18.0))
-                                                            .line_height(m.px(28.0))
-                                                            .font_weight(css_weight(600.0))
-                                                            .child(self.title.clone()),
-                                                    )
+                                                    .child(title)
                                                     .child(close),
                                             )
                                             .children(self.children),
@@ -230,4 +235,38 @@ impl RenderOnce for Dialog {
             layer.on_escape(move |window, cx| close(window, cx))
         })
     }
+}
+
+/// The most lines of a title.
+const TITLE_LINES: usize = 3;
+/// The size of its letters, in CSS pixels, and their weight.
+const TITLE_SIZE: f32 = 18.0;
+const TITLE_WEIGHT: f32 = 600.0;
+
+/// Whether `title` needs more lines than it may take in a place of `width`, as the framework finds
+/// it out when it cuts one.
+fn is_cut(title: &SharedString, width: Pixels, m: Metrics, window: &Window, cx: &App) -> bool {
+    let font = crate::fonts(cx).ui.font(css_weight(TITLE_WEIGHT));
+    let system = window.text_system();
+    let mut wrapper = system.line_wrapper(font, m.px(TITLE_SIZE));
+    let (lines, from) = (TITLE_LINES, TruncateFrom::End);
+    let cut = wrapper.truncate_wrapped_line(title.clone(), width, lines, "\u{2026}", &[], from);
+    cut.0 != *title
+}
+
+/// The title of the dialog `id`, in the row of the close button. One that is `cut` ends with an
+/// ellipsis, and has a tooltip.
+fn shown_title(id: &SharedString, title: SharedString, cut: bool, m: Metrics) -> AnyElement {
+    let shown = div()
+        .min_w_0()
+        .text_size(m.px(TITLE_SIZE))
+        .line_height(m.px(28.0))
+        .font_weight(css_weight(TITLE_WEIGHT))
+        .child(crate::wrapped_text(title.clone()));
+    if !cut {
+        return shown.into_any_element();
+    }
+    let id = SharedString::from(format!("{id}-title"));
+    let shown = shown.line_clamp(TITLE_LINES).text_ellipsis();
+    titled(shown.automation_id(id.clone()), id, Some(title)).into_any_element()
 }
