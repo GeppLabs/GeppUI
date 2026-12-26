@@ -44,6 +44,7 @@ pub mod scrollbar;
 pub mod segmented;
 pub mod select;
 pub mod splitter;
+mod stand;
 pub mod tab_strip;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
@@ -53,6 +54,7 @@ pub mod theme;
 pub mod toast;
 pub mod tree;
 pub mod validation;
+pub mod views;
 mod wrapped_text;
 
 pub use actions::{DialogButton, DialogButtonKind, TextAction, dialog_button, text_action};

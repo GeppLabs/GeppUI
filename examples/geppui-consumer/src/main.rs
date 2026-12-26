@@ -1,16 +1,18 @@
 //! A host of its own built on GeppUI's public API only: a theme switch over the built-in
 //! themes and the host's own ([`setup`]), GeppUI's texts in the host's language, a text field
-//! whose select-all key the host rebound, buttons, badges, a popover, a dialog, a scroll area, an
-//! interruptible transition, a segmented control with a sliding indicator, and a widget
-//! board with a free area and a vertical stack (drag, resize, transfer with refusals,
-//! undo/redo, keyboard move, edit mode switched on and off, and announcements of each
-//! completed gesture in the host's language). A second window shows a virtual list of
-//! 100,000 rows and a tree of 1,000 folders ([`lists`]).
+//! whose select-all key the host rebound, buttons, badges, a popover, a dialog, a view with a
+//! field and a list that opens as a modal and comes back ([`items`]), an interruptible
+//! transition, a segmented control with a sliding indicator, and a widget board with a free
+//! area and a vertical stack (drag, resize, transfer with refusals, undo/redo, keyboard move,
+//! edit mode switched on and off, and announcements of each completed gesture in the host's
+//! language). A second window shows a virtual list of 100,000 rows and a tree of 1,000 folders
+//! ([`lists`]).
 #![forbid(unsafe_code)]
 
 use std::rc::Rc;
 
 mod board;
+mod items;
 mod lists;
 mod setup;
 
@@ -19,7 +21,8 @@ use geppui::{
     AnchorHandle, Dialog, GeppuiAssets, Metrics, Rect, Segment, TextField, Transition,
     anchor_probe, badge, button, dialog, icon_button, menu_item,
     motion::{self, duration},
-    popover, scroll_area, segmented, select, spaced_text,
+    popover, segmented, select, spaced_text,
+    views::View,
 };
 use geppui_board_view::board::{Direction, Gesture, Widget};
 use geppui_board_view::{
@@ -45,7 +48,7 @@ struct Demo {
     slide: Transition,
     /// The segmented control's selection.
     view_mode: usize,
-    scroll: ScrollHandle,
+    items: View,
     focus: FocusHandle,
     model: Model,
     view: BoardView<Zone>,
@@ -286,6 +289,7 @@ fn announce(a: &Announcement<Zone>, title: &str) -> String {
 
 impl Render for Demo {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        geppui::focus::keep(&self.focus, window, cx);
         let t = geppui::theme(cx);
         let m = geppui::metrics(window, cx);
         let now = geppui::now(cx);
@@ -402,23 +406,7 @@ impl Render for Demo {
                         .bg(t.accent),
                 ),
             )
-            .child(
-                div()
-                    .h(m.px(160.0))
-                    .w(m.px(320.0))
-                    .border(m.border(1.0))
-                    .border_color(t.border)
-                    .rounded(m.px(12.0))
-                    .bg(t.surface)
-                    .child(
-                        scroll_area("list", &self.scroll).children((1..=20).map(|i| {
-                            div()
-                                .px(m.px(11.0))
-                                .py(m.px(6.0))
-                                .child(format!("Item {i}"))
-                        })),
-                    ),
-            );
+            .child(items::area(&self.items, m, &t));
 
         // The board: the toolbar, each area's container with its frames, and the overlays.
         let busy = self.view.busy();
@@ -677,6 +665,7 @@ impl Render for Demo {
                 )
             })
             .when(self.dialog, |el| el.child(self.demo_dialog(cx)))
+            .child(items::large(&self.items))
     }
 }
 
@@ -821,7 +810,7 @@ fn main() {
                             anchor: AnchorHandle::default(),
                             slide: Transition::new(0.0),
                             view_mode: 0,
-                            scroll: ScrollHandle::new(),
+                            items: items::view(cx),
                             focus,
                             model: Model::new(),
                             view: BoardView::new("board", Zone::ALL),

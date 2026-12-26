@@ -10,25 +10,35 @@ use gpui::{
 };
 
 use crate::testing::ViewTest;
-use crate::{TextField, TextFieldEvent};
+use crate::{AutomationId, TextField, TextFieldEvent};
 
-/// A field 200px wide above a button. Each character of the tests' font is 7.8px wide.
+/// A field 200px wide above a button, or in a box under it, or not on screen. Each character of the
+/// tests' font is 7.8px wide.
 struct Page {
     field: Entity<TextField>,
+    below: bool,
+    away: bool,
 }
 
 impl Render for Page {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let shown = |below: bool| {
+            let shown = self.below == below && !self.away;
+            shown.then(|| div().w(px(200.0)).child(self.field.clone()))
+        };
         div()
             .size_full()
-            .child(div().w(px(200.0)).child(self.field.clone()))
+            .children(shown(false))
             .child(crate::button("after").label("After"))
+            .children(shown(true).map(|field| field.automation_id("below")))
     }
 }
 
 fn page(cx: &mut TestAppContext, make: fn(TextField) -> TextField) -> ViewTest<Page> {
     let mut view = ViewTest::open(cx, (400.0, 120.0), |_, cx| Page {
         field: cx.new(|cx| make(TextField::new("field", cx))),
+        below: false,
+        away: false,
     });
     view.activate();
     view
@@ -373,4 +383,104 @@ fn a_field_can_take_another_id(cx: &mut TestAppContext) {
         });
     });
     assert!(view.exists("renamed") && !view.exists("field"));
+}
+
+/// The field did not hear the button go up: that was outside the window, or it was not on screen.
+#[gpui::test]
+fn a_selection_goes_on_only_while_the_button_is_held(cx: &mut TestAppContext) {
+    let mut view = page(cx, |field| field);
+    set(&mut view, "one two three");
+    let field = view.bounds("field");
+    let start = field.origin + point(px(2.0), field.size.height / 2.0);
+    view.cx()
+        .simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+    let mut selected = |by: f32, held: Option<MouseButton>| {
+        let at = start + point(px(by), px(0.0));
+        view.cx().simulate_mouse_move(at, held, Modifiers::none());
+        view.settle();
+        view.read(|page, cx| page.field.read(cx).selection.clone())
+    };
+    let left = Some(MouseButton::Left);
+    assert_eq!(selected(23.4, left), 0..3);
+    assert_eq!(selected(50.0, None), 0..3, "it was let go");
+    assert_eq!(selected(70.0, left), 0..3, "this press began elsewhere");
+}
+
+#[gpui::test]
+fn a_word_being_composed_ends_as_the_focus_leaves(cx: &mut TestAppContext) {
+    let mut view = page(cx, |field| field.max_length(4));
+    set(&mut view, "one");
+    view.click("field");
+    view.press("end");
+    view.update(|page, window, cx| {
+        page.field.update(cx, |field, cx| {
+            field.replace_and_mark_text_in_range(None, "xyz", None, window, cx);
+        });
+    });
+    view.click("after");
+    assert_eq!(text(&view), "onex", "the limit holds for it now");
+    view.click("field");
+    view.press("end ctrl-z");
+    assert_eq!(text(&view), "one", "it is one step");
+}
+
+/// A field after `one` in which the input method shows `k`, and may still change it.
+fn composing(cx: &mut TestAppContext) -> ViewTest<Page> {
+    let mut view = page(cx, |field| field);
+    set(&mut view, "one");
+    view.click("field");
+    view.press("end");
+    compose(&mut view, "k");
+    view
+}
+
+fn compose(view: &mut ViewTest<Page>, word: &str) {
+    view.update(|page, window, cx| {
+        page.field.update(cx, |field, cx| {
+            field.replace_and_mark_text_in_range(None, word, None, window, cx);
+        });
+    });
+}
+
+/// Nothing else takes the focus, so the field has it as soon as it is back.
+#[gpui::test]
+fn a_word_being_composed_ends_as_the_field_leaves_the_screen(cx: &mut TestAppContext) {
+    let mut view = composing(cx);
+    for away in [true, false] {
+        view.update(|page, _, cx| {
+            page.away = away;
+            cx.notify();
+        });
+        assert_eq!(view.exists("field"), !away);
+    }
+    view.type_text("b");
+    assert_eq!(text(&view), "onekb");
+}
+
+/// The focus is still the field's when the person comes back to the window.
+#[gpui::test]
+fn a_word_being_composed_goes_on_in_a_window_that_was_left(cx: &mut TestAppContext) {
+    let mut view = composing(cx);
+    view.deactivate();
+    view.activate();
+    compose(&mut view, "ka");
+    assert_eq!(text(&view), "oneka");
+}
+
+/// The pointer stays where the field was.
+#[gpui::test]
+fn a_search_field_that_goes_elsewhere_is_not_under_the_pointer(cx: &mut TestAppContext) {
+    let mut view = page(cx, |field| field.search());
+    set(&mut view, "one");
+    view.hover("field");
+    view.update(|page, _, cx| {
+        page.below = true;
+        cx.notify();
+    });
+    // The button for clearing it would hear this press before the pointer moves over it.
+    let clear = view.bounds("field-clear").center();
+    view.cx().simulate_click(clear, Modifiers::none());
+    assert_eq!(text(&view), "one");
+    view.click("field-clear");
+    assert_eq!(text(&view), "");
 }

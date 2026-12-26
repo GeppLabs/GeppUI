@@ -25,8 +25,8 @@ use gpui::{
     EventEmitter, FocusHandle, Focusable, FontWeight, GlobalElementId, InspectorElementId,
     InteractiveElement, IntoElement, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, ParentElement, Pixels, Point, Render, SharedString, StatefulInteractiveElement,
-    Style, Styled, TextRun, UTF16Selection, Window, div, fill, point, prelude::FluentBuilder, px,
-    relative, size,
+    Style, Styled, Subscription, TextRun, UTF16Selection, Window, div, fill, point,
+    prelude::FluentBuilder, px, relative, size,
 };
 
 mod keys;
@@ -44,7 +44,9 @@ pub use units::{boundary, clamp_insert, span};
 /// What a field reports to its owner.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TextFieldEvent {
-    /// The text changed through user input.
+    /// The text changed through user input. A word that an input method was still composing as the
+    /// focus left is told now, when something else has the focus: it stays as it is written, cut
+    /// at the field's limit.
     Changed,
     /// Enter was pressed.
     Submitted,
@@ -74,9 +76,12 @@ pub struct TextField {
     bounds: Option<Bounds<Pixels>>,
     scroll: Pixels,
     selecting: bool,
+    stand: crate::stand::Stand,
     /// The caret's blink.
     blink: crate::blink::CaretBlink,
     focused: bool,
+    /// Hears that the focus is gone also when the field is not drawn again.
+    blur: Option<Subscription>,
     /// Whether the last frame drew the caret.
     #[cfg(test)]
     caret_shown: bool,
@@ -127,8 +132,10 @@ impl TextField {
             bounds: None,
             scroll: px(0.0),
             selecting: false,
+            stand: Default::default(),
             blink: Default::default(),
             focused: false,
+            blur: None,
             #[cfg(test)]
             caret_shown: false,
             undo: Vec::new(),
@@ -338,6 +345,14 @@ impl TextField {
         }
     }
 
+    /// The field has the focus no more: the next letter typed in it comes after what was being
+    /// composed, not in its place.
+    fn left(&mut self, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.focused) {
+            self.end_composition(cx);
+        }
+    }
+
     fn replace(&mut self, range: Range<usize>, insert: &str, cx: &mut Context<Self>) {
         let range = span(&self.text, range.start, range.end);
         let insert = one_line(insert);
@@ -429,6 +444,8 @@ impl TextField {
     }
 
     fn on_mouse_move(&mut self, e: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+        // The button can go up where the field does not hear it.
+        self.selecting &= e.dragging();
         if self.selecting {
             let at = self.index_at(e.position);
             self.select_to(at, cx);
@@ -570,9 +587,19 @@ impl EntityInputHandler for TextField {
 impl Render for TextField {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.focus.is_focused(window) && !self.disabled;
+        if !focused {
+            self.left(cx);
+        }
         // The focus arriving restarts the blink with a visible caret.
         self.blink.render(focused, window, cx);
         self.focused = focused;
+        if self.blur.is_none() {
+            let blur = crate::focus::on_left(&self.focus, Self::left, window, cx);
+            self.blur = Some(blur);
+        }
+        if self.stand.changed(window, cx) {
+            (self.selecting, self.hovered) = (false, false);
+        }
         div()
             .automation_id(self.id.clone())
             .accessible_role(gpui::Role::TextInput)

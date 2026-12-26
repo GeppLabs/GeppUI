@@ -1,7 +1,8 @@
-//! What the title of a dialog takes, and what is told of a longer one.
+//! The size of a dialog that its content does not fill, where its content is, and what a long title
+//! takes.
 use gpui::{
-    Context, IntoElement, ParentElement, Render, SharedString, Styled, TestAppContext, Window, div,
-    px,
+    Context, IntoElement, ParentElement, Render, ScrollDelta, ScrollEvent, SharedString, Styled,
+    TestAppContext, Window, div, point, px,
 };
 
 use crate::testing::ViewTest;
@@ -16,6 +17,42 @@ impl Render for Page {
         let ask = dialog("ask", self.0.clone()).child(content);
         div().automation_id("page").size_full().child(ask)
     }
+}
+
+#[gpui::test]
+fn a_dialog_is_as_high_as_its_padded_content(cx: &mut TestAppContext) {
+    let mut view = ViewTest::open(cx, (800.0, 600.0), |_, _| Page("Ask".into(), 100.0));
+    let (panel, content) = (view.bounds("ask"), view.bounds("content"));
+    assert_eq!(panel.center(), view.bounds("page").center());
+    // The border, the padding, the row of the title with its button of 32px, and the content.
+    assert_eq!(panel.size.width, px(420.0));
+    assert_eq!(panel.size.height, px(2.0 + 18.0 + 32.0 + 100.0 + 18.0));
+    assert_eq!(content.top(), panel.top() + px(1.0 + 18.0 + 32.0));
+    assert_eq!(content.left(), panel.left() + px(1.0 + 22.0));
+    assert_eq!(content.right(), panel.right() - px(1.0 + 22.0));
+    // One that is higher than the window scrolls in it, with its title.
+    view.update(|page, _, cx| {
+        page.1 = 1_000.0;
+        cx.notify();
+    });
+    // The scrollbar takes its place in the frame after the one that is too high.
+    view.update(|_, window, _| window.refresh());
+    let (panel, content) = (view.bounds("ask"), view.bounds("content"));
+    assert_eq!(panel.size.width, px(420.0));
+    assert_eq!(panel.size.height, px(600.0 - 18.0));
+    assert_eq!(content.top(), panel.top() + px(1.0 + 18.0 + 32.0));
+    assert_eq!(content.size.height, px(1_000.0));
+    let close = view.bounds("ask-close");
+    view.cx().simulate_event(ScrollEvent {
+        position: panel.center(),
+        delta: ScrollDelta::Pixels(point(px(0.0), px(-50.0))),
+        ..Default::default()
+    });
+    view.settle();
+    let up = point(px(0.0), px(-50.0));
+    assert_eq!(view.bounds("ask"), panel);
+    assert_eq!(view.bounds("content").origin, content.origin + up);
+    assert_eq!(view.bounds("ask-close").origin, close.origin + up);
 }
 
 /// The title's lines, the close button and the content of a dialog that is not cut.

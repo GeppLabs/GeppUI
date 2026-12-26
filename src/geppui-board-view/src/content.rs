@@ -62,7 +62,10 @@ pub struct Shown<A> {
 
 /// What a consumer draws for its widgets.
 pub trait WidgetContent<A> {
-    /// The content of `shown`, sized to `shown.rect`.
+    /// The content of `shown`, sized to `shown.rect`. It is asked for twice in a frame that draws a
+    /// widget above the areas: for the picture or the flight, and before that for the widget's own
+    /// frame, whose state is [`FrameState::hidden`]. What only one place can show, as a view in
+    /// [`geppui::views`], is left out of the hidden one.
     fn content(&mut self, shown: &Shown<A>, window: &mut Window, cx: &mut App) -> AnyElement;
 
     /// The consumer's frame around `content` (a border, a title bar, the look of

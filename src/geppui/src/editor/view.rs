@@ -36,8 +36,9 @@ use gpui::{
     Focusable, Font, FontStyle, FontWeight, GlobalElementId, Hitbox, HitboxBehavior,
     InspectorElementId, InteractiveElement, IntoElement, LayoutId, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, ParentElement, PathBuilder, Pixels, Point, Render, ScrollEvent,
-    ShapedLine, SharedString, Style, Styled, TextAlign, TextRun, UTF16Selection, UnderlineStyle,
-    WeakEntity, Window, div, fill, outline, point, prelude::FluentBuilder, px, relative, size,
+    ShapedLine, SharedString, Style, Styled, Subscription, TextAlign, TextRun, UTF16Selection,
+    UnderlineStyle, WeakEntity, Window, div, fill, outline, point, prelude::FluentBuilder, px,
+    relative, size,
 };
 
 use super::brackets;
@@ -55,6 +56,7 @@ use crate::placed_line::PlacedLine;
 use crate::scroll::{bars_needed, thumb_geometry};
 use crate::scrollbar;
 
+mod drag;
 mod find_widget;
 mod ids;
 mod keys;
@@ -62,6 +64,7 @@ mod places;
 #[cfg(test)]
 mod tests_order;
 use crate::{Accessible, AutomationId, Metrics, appearance, metrics};
+use drag::{Drag, Granularity};
 use find_widget::FindState;
 
 /// Lines longer than this many bytes are shaped only around the visible columns.
@@ -107,30 +110,6 @@ enum Reveal {
     Offset(usize),
     /// Center this range vertically when it is outside the viewport.
     Center(usize, usize),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Granularity {
-    Character,
-    Word,
-    Line,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-enum Drag {
-    Select {
-        granularity: Granularity,
-        origin: Range<usize>,
-        /// The selection being dragged when others stay (Alt+drag), else all are replaced.
-        index: Option<usize>,
-    },
-    /// A scrollbar thumb, grabbed this far from its start (window pixels).
-    Thumb { vertical: bool, grab: Pixels },
-    /// A box selection (Shift+Alt+drag) from a line and visible column.
-    Column {
-        from_line: usize,
-        from_column: usize,
-    },
 }
 
 /// Word occurrences: the version and word they were found for, and the matches.
@@ -392,9 +371,12 @@ pub struct CodeEditor {
     drag: Option<Drag>,
     /// The last pointer position while dragging a selection (for edge autoscroll).
     pointer: Option<Point<Pixels>>,
+    stand: crate::stand::Stand,
     /// The carets' blink.
     blink: crate::blink::CaretBlink,
     focused: bool,
+    /// Hears that the focus is gone also when the editor is not drawn again.
+    blur: Option<Subscription>,
     /// How many carets the last frame drew.
     #[cfg(test)]
     carets_shown: usize,
@@ -499,8 +481,10 @@ impl CodeEditor {
             frame: None,
             drag: None,
             pointer: None,
+            stand: Default::default(),
             blink: Default::default(),
             focused: false,
+            blur: None,
             #[cfg(test)]
             carets_shown: 0,
             line_clip: None,
@@ -1063,21 +1047,6 @@ impl CodeEditor {
         self.column = Some(next);
     }
 
-    /// The line and pointer column under a window position (whole
-    /// advances from the text origin, past the line end too) for a box selection.
-    fn column_at(doc: &Document, frame: &Frame, position: Point<Pixels>) -> (usize, usize) {
-        let b = doc.buffer();
-        let line = if position.y < frame.origin.y {
-            0
-        } else {
-            frame
-                .line_at(position.y, b.line_count())
-                .unwrap_or_else(|| frame.hidden.line(frame.hidden.rows(b.line_count()) - 1))
-        };
-        let x = position.x - frame.origin.x;
-        (line, (x / frame.advance).round().max(0.0) as usize)
-    }
-
     fn mouse_down(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(frame) = self.frame.clone() else {
             return;
@@ -1218,129 +1187,6 @@ impl CodeEditor {
         self.moved(true, cx);
     }
 
-    fn drag_thumb(
-        &mut self,
-        frame: &Frame,
-        vertical: bool,
-        grab: Pixels,
-        position: Point<Pixels>,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(bar) = frame.bars.iter().find(|b| b.vertical == vertical) else {
-            return;
-        };
-        let (along, start, len, thumb) = if vertical {
-            (
-                position.y,
-                bar.track.top(),
-                bar.track.size.height,
-                bar.thumb.size.height,
-            )
-        } else {
-            (
-                position.x,
-                bar.track.left(),
-                bar.track.size.width,
-                bar.thumb.size.width,
-            )
-        };
-        let f = f32::from;
-        let to = scrollbar::drag_offset(f(along), f(grab), f(start), f(len), f(thumb), bar.max);
-        let (x, y) = &mut self.scroll;
-        *(if vertical { y } else { x }) = to;
-        self.reveal = Reveal::None;
-        cx.notify();
-    }
-
-    fn select_to(&mut self, frame: &Frame, position: Point<Pixels>, cx: &mut Context<Self>) {
-        if let Some(Drag::Column {
-            from_line,
-            from_column,
-        }) = self.drag
-        {
-            let (data, sels) = {
-                let shared = self.model.borrow();
-                let doc = &shared.doc;
-                let (to_line, to_column) = Self::column_at(doc, frame, position);
-                let data = ColumnSelect {
-                    from_line,
-                    from_column,
-                    to_line,
-                    to_column,
-                };
-                let b = doc.buffer();
-                let hidden = self.cursors.folds().hidden(b);
-                let sels = column::column_select(b, &hidden, doc.indent().size, data);
-                (data, sels)
-            };
-            let reveal = sels.last().map(|s| s.head);
-            if self.run(|c| c.set_selections(sels)) {
-                self.moved(false, cx);
-                if let Some(at) = reveal {
-                    self.reveal = Reveal::Offset(at);
-                }
-            }
-            self.column = Some(data);
-            return;
-        }
-        let Some(Drag::Select {
-            granularity,
-            origin,
-            index,
-        }) = self.drag.clone()
-        else {
-            return;
-        };
-        let (anchor, head) = {
-            let shared = self.model.borrow();
-            let doc = &shared.doc;
-            let at = self.offset_at(doc, frame, position);
-            match granularity {
-                Granularity::Character => (origin.start, at),
-                Granularity::Word | Granularity::Line => {
-                    let unit = if granularity == Granularity::Word {
-                        doc.word_range(at)
-                    } else {
-                        doc.line_range(doc.buffer().line_of(at))
-                    };
-                    if unit.start < origin.start {
-                        (origin.end, unit.start)
-                    } else {
-                        (origin.start, unit.end.max(origin.end))
-                    }
-                }
-            }
-        };
-        let changed = match index {
-            Some(i) if i < self.cursors.len() => {
-                let mut sels = self.cursors.all().to_vec();
-                sels[i] = Selection::new(anchor, head);
-                self.run(|c| c.set_selections(sels))
-            }
-            Some(_) => false,
-            None => self.run(|c| c.set_selection(anchor, head)),
-        };
-        if changed {
-            self.moved(true, cx);
-        }
-    }
-
-    fn mouse_move(&mut self, e: &MouseMoveEvent, cx: &mut Context<Self>) {
-        let Some(frame) = self.frame.clone() else {
-            return;
-        };
-        match self.drag.clone() {
-            Some(Drag::Thumb { vertical, grab }) => {
-                self.drag_thumb(&frame, vertical, grab, e.position, cx)
-            }
-            Some(Drag::Select { .. } | Drag::Column { .. }) => {
-                self.pointer = Some(e.position);
-                self.select_to(&frame, e.position, cx);
-            }
-            None => {}
-        }
-    }
-
     /// The pointer moved anywhere in the window: the gutter hover (folding chevrons) and the
     /// read-only message, which closes once the pointer leaves the lines around it.
     fn pointer_moved(&mut self, position: Point<Pixels>, gutter: bool, cx: &mut Context<Self>) {
@@ -1405,10 +1251,7 @@ impl CodeEditor {
                 }
             }
         }
-        if self.drag.take().is_some() {
-            self.pointer = None;
-            cx.notify();
-        }
+        self.end_drag(cx);
     }
 
     fn wheel(&mut self, e: &ScrollEvent, frame: &Frame, cx: &mut Context<Self>) {
@@ -1421,6 +1264,18 @@ impl CodeEditor {
         self.scroll.1 = (self.scroll.1 - dy).max(0.0);
         self.reveal = Reveal::None;
         cx.notify();
+    }
+
+    /// The text has the focus no more.
+    fn left(&mut self, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.focused) {
+            return;
+        }
+        // The read-only message closes when the text loses the focus.
+        self.close_message(appearance(cx).clock.now());
+        // The next letter typed here comes after what was being composed, not in its place.
+        let after = self.cursors.all().to_vec();
+        self.model.borrow_mut().doc.finish_composition(Some(after));
     }
 
     /// The accessible value: the primary caret's line as it is shown (a whole document would be
@@ -1591,11 +1446,17 @@ impl Render for CodeEditor {
         let focused = self.focus.is_focused(window);
         // The focus arriving restarts the blink with a visible caret.
         self.blink.render(focused, window, cx);
-        if !focused && self.focused {
-            // The read-only message closes when the text loses the focus.
-            self.close_message(appearance(cx).clock.now());
+        if !focused {
+            self.left(cx);
         }
         self.focused = focused;
+        if self.blur.is_none() {
+            let blur = crate::focus::on_left(&self.focus, Self::left, window, cx);
+            self.blur = Some(blur);
+        }
+        if self.stand.changed(window, cx) {
+            self.end_drag(cx);
+        }
         self.focus_within = self.focus.contains_focused(window, cx);
         // A frozen clock (deterministic captures) shows every transition at its end.
         self.reduced_motion = appearance(cx).reduced_motion || appearance(cx).clock.frozen();

@@ -3,12 +3,15 @@
 //! Like `showModal()`, focus moves inside when it opens (the first control, or the one the
 //! host names) and Tab cycles through the dialog's controls only: its layer is exclusive.
 //!
+//! The panel is as high as its content, which is padded, or it is filled by a content that scrolls
+//! by itself ([`Dialog::filled`]).
+//!
 //! A title takes three lines at most, so the close button and the content stay in the window
 //! however long a name in it is. A longer one ends with an ellipsis, and its tooltip has all of it.
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ElementId, FocusHandle, InteractiveElement, IntoElement, ParentElement,
+    AnyElement, App, Div, ElementId, FocusHandle, InteractiveElement, IntoElement, ParentElement,
     Pixels, RenderOnce, SharedString, Styled, TruncateFrom, Window, div, prelude::FluentBuilder,
     px,
 };
@@ -32,6 +35,8 @@ pub struct Dialog {
     title: SharedString,
     close_label: Option<SharedString>,
     width: f32,
+    /// The height of a panel that its content fills.
+    filled: Option<f32>,
     children: Vec<AnyElement>,
     on_dismiss: Option<Handler>,
     initial_focus: Option<FocusHandle>,
@@ -50,6 +55,7 @@ pub fn dialog(id: impl Into<SharedString>, title: impl Into<SharedString>) -> Di
         title: title.into(),
         close_label: None,
         width: 420.0,
+        filled: None,
         children: Vec::new(),
         on_dismiss: None,
         initial_focus: None,
@@ -60,6 +66,14 @@ impl Dialog {
     /// Panel width in CSS pixels (420 by default), capped to the viewport less 22px.
     pub fn width(mut self, width: f32) -> Self {
         self.width = width;
+        self
+    }
+    /// The panel is `height` CSS pixels high, capped to the viewport less 18px, and the content
+    /// fills it from edge to edge under the title: for a content that has a padding of its own and
+    /// scrolls by itself. Without this the panel is as high as its content, which is padded, and
+    /// scrolls as a whole when the viewport is lower.
+    pub fn filled(mut self, height: f32) -> Self {
+        self.filled = Some(height);
         self
     }
     /// The close button's accessible name and tooltip for this dialog; by default the
@@ -103,45 +117,8 @@ impl RenderOnce for Dialog {
         let lift = f32::from(m.px(-4.0)) * (1.0 - progress);
         let dismiss_outside = self.on_dismiss.clone();
         let dismiss_close = self.on_dismiss.clone();
-        let state = window.use_keyed_state(
-            ElementId::Name(SharedString::from(format!("{}::focus", self.id))),
-            cx,
-            |_, cx| DialogFocus {
-                panel: cx.focus_handle(),
-                placed: false,
-            },
-        );
-        let panel = state.read(cx).panel.clone();
-        let scroll = window
-            .use_keyed_state(
-                ElementId::Name(SharedString::from(format!("{}::scroll", self.id))),
-                cx,
-                |_, _| gpui::ScrollHandle::new(),
-            )
-            .read(cx)
-            .clone();
+        let panel = focused_panel(&self.id, &self.initial_focus, window, cx);
         let max_h = f32::from(viewport.height) - f32::from(m.px(18.0));
-        if !state.read(cx).placed {
-            let (panel, initial) = (panel.clone(), self.initial_focus.clone());
-            let state = state.clone();
-            // After this frame is painted, its tab stops include the dialog's.
-            // A host that already focused a control inside (a form's first field) keeps it.
-            window.defer(cx, move |window, cx| {
-                // Behind another exclusive layer the focus is not the dialog's to move: it takes
-                // it when it is drawn with none above.
-                if !has_keyboard(&panel, window, cx) {
-                    return;
-                }
-                state.update(cx, |s, _| s.placed = true);
-                if panel.contains_focused(window, cx) {
-                    return;
-                }
-                match &initial {
-                    Some(handle) => window.focus(handle, cx),
-                    None => focus_next(window, cx),
-                }
-            });
-        }
         let close = icon_button(SharedString::from(format!("{}-close", self.id)), "x-mark")
             .label(
                 self.close_label
@@ -156,6 +133,14 @@ impl RenderOnce for Dialog {
         let room = px(width) - m.border(1.0) * 2.0 - m.px(2.0 * 22.0 + 11.0 + 32.0 + 11.0);
         let cut = is_cut(&self.title, room, m, window, cx);
         let title = shown_title(&self.id, self.title.clone(), cut, m);
+        let heading = heading(title, m).child(close);
+        let height = self.filled.map(|height| m.px(height));
+        let content = if height.is_some() {
+            filling(heading, self.children, m).into_any_element()
+        } else {
+            let max_h = px(max_h - 2.0 * f32::from(m.border(1.0)));
+            scrolling(&self.id, max_h, heading, self.children, window, cx).into_any_element()
+        };
         layer(
             self.id.clone(),
             Band::DIALOG,
@@ -199,31 +184,8 @@ impl RenderOnce for Dialog {
                             .line_height(m.px(17.0))
                             .text_color(t.text)
                             .opacity(progress)
-                            // `.profile-dialog.ui-scrollbar { overflow: auto }`: a taller dialog
-                            // scrolls as a whole, with the 11px custom bar inside the border only
-                            // while it overflows.
-                            .child(
-                                scroll_area(format!("{}-scroller", self.id), &scroll)
-                                    .gutter(11.0, 5.0)
-                                    .arrows(true)
-                                    .auto_gutter()
-                                    .max_height(px(max_h - 2.0 * f32::from(m.border(1.0))))
-                                    .child(
-                                        div()
-                                            .py(m.px(18.0))
-                                            .px(m.px(22.0))
-                                            .child(
-                                                div()
-                                                    .flex()
-                                                    .items_center()
-                                                    .justify_between()
-                                                    .gap(m.px(11.0))
-                                                    .child(title)
-                                                    .child(close),
-                                            )
-                                            .children(self.children),
-                                    ),
-                            ),
+                            .when_some(height, |panel, height| panel.h(height))
+                            .child(content),
                     )
                     .when_some(dismiss_outside, |panel, h| {
                         panel.on_press_outside(move |w, cx| h(w, cx))
@@ -235,6 +197,95 @@ impl RenderOnce for Dialog {
             layer.on_escape(move |window, cx| close(window, cx))
         })
     }
+}
+
+/// The handle of the panel of the dialog `id`, which has the focus go inside as it opens: to
+/// `initial`, or to the first control.
+fn focused_panel(
+    id: &SharedString,
+    initial: &Option<FocusHandle>,
+    window: &mut Window,
+    cx: &mut App,
+) -> FocusHandle {
+    let state = window.use_keyed_state(
+        ElementId::Name(SharedString::from(format!("{id}::focus"))),
+        cx,
+        |_, cx| DialogFocus {
+            panel: cx.focus_handle(),
+            placed: false,
+        },
+    );
+    let panel = state.read(cx).panel.clone();
+    if !state.read(cx).placed {
+        let (panel, initial) = (panel.clone(), initial.clone());
+        // After this frame is painted, its tab stops include the dialog's.
+        // A host that already focused a control inside (a form's first field) keeps it.
+        window.defer(cx, move |window, cx| {
+            // Behind another exclusive layer the focus is not the dialog's to move: it takes
+            // it when it is drawn with none above.
+            if !has_keyboard(&panel, window, cx) {
+                return;
+            }
+            state.update(cx, |s, _| s.placed = true);
+            if panel.contains_focused(window, cx) {
+                return;
+            }
+            match &initial {
+                Some(handle) => window.focus(handle, cx),
+                None => focus_next(window, cx),
+            }
+        });
+    }
+    panel
+}
+
+/// The row of the title, which takes the close button at its end.
+fn heading(title: AnyElement, m: Metrics) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(m.px(11.0))
+        .child(title)
+}
+
+/// `.profile-dialog.ui-scrollbar { overflow: auto }`: a taller dialog scrolls as a whole, with the
+/// 11px custom bar inside the border only while it overflows.
+fn scrolling(
+    id: &SharedString,
+    max_height: Pixels,
+    heading: Div,
+    children: Vec<AnyElement>,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement + use<> {
+    let m = metrics(window, cx);
+    let key = ElementId::Name(SharedString::from(format!("{id}::scroll")));
+    let scroll = window.use_keyed_state(key, cx, |_, _| gpui::ScrollHandle::new());
+    let scroll = scroll.read(cx).clone();
+    let content = div().py(m.px(18.0)).px(m.px(22.0));
+    scroll_area(format!("{id}-scroller"), &scroll)
+        .gutter(11.0, 5.0)
+        .arrows(true)
+        .auto_gutter()
+        .max_height(max_height)
+        .child(content.child(heading).children(children))
+}
+
+/// The heading, and the content in all that is left of the panel.
+fn filling(heading: Div, children: Vec<AnyElement>, m: Metrics) -> impl IntoElement + use<> {
+    let heading = heading
+        .flex_none()
+        .pt(m.px(18.0))
+        .pb(m.px(11.0))
+        .px(m.px(22.0));
+    let content = div().flex_1().min_h_0().children(children);
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .child(heading)
+        .child(content)
 }
 
 /// The most lines of a title.

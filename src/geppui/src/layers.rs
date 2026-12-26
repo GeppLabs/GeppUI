@@ -143,6 +143,21 @@ pub(crate) fn has_keyboard(panel: &FocusHandle, window: &Window, cx: &App) -> bo
     look(window, cx, |stack| stack.exclusive() == Some(panel)).unwrap_or(false)
 }
 
+/// The panel of the exclusive layer `id` of `window` while no other exclusive one is above it.
+pub(crate) fn panel_with_keyboard(id: &str, window: &Window, cx: &App) -> Option<FocusHandle> {
+    let panel = look(window, cx, |stack| {
+        let its = stack.keyboard().filter(|(name, _)| *name == id);
+        its.map(|(_, panel)| panel.clone())
+    });
+    panel.flatten()
+}
+
+/// Whether the layer `id` of `window` was drawn in the last frame.
+pub(crate) fn is_open(id: &str, window: &Window, cx: &App) -> bool {
+    let its = |stack: &Stack| stack.layers().any(|(name, _)| name == id);
+    look(window, cx, its).unwrap_or(false)
+}
+
 /// The id of the innermost open layer of `window`, the one above all the others.
 #[cfg(test)]
 fn top(window: &Window, cx: &App) -> Option<SharedString> {

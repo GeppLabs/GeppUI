@@ -19,8 +19,9 @@
 use std::collections::HashMap;
 
 use gpui::{
-    AnyWindowHandle, App, Entity, FocusHandle, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, SharedString, Styled, WeakFocusHandle, Window, WindowId, canvas,
+    AnyWindowHandle, App, Context, Entity, FocusHandle, InteractiveElement, IntoElement,
+    MouseButton, ParentElement, SharedString, Styled, Subscription, WeakFocusHandle, Window,
+    WindowId, canvas,
 };
 
 use crate::metrics;
@@ -168,6 +169,15 @@ pub(crate) fn look(window: &Window, cx: &mut App) {
     }
 }
 
+/// What has the focus of `window` goes elsewhere on screen and keeps it: the next frame sees the
+/// focus come there, as if it came from something else ([`look`]).
+pub(crate) fn moves(window: &Window, cx: &mut App) {
+    let mut windows = per_window::<WindowFocus>(cx).borrow_mut();
+    if let Some(focus) = windows.get_mut(&window.window_handle().window_id()) {
+        focus.seen = None;
+    }
+}
+
 /// Whether the keyboard has just put the focus on what tracks `own`: once for each time.
 pub(crate) fn arrived(own: &FocusHandle, window: &Window, cx: &mut App) -> bool {
     look(window, cx);
@@ -218,6 +228,43 @@ pub fn focused(window: &Window, cx: &App) -> Option<SharedString> {
         .iter()
         .find(|(_, entry)| entry.live().is_some_and(|handle| handle.is_focused(window)))
         .map(|(id, _)| id.clone())
+}
+
+/// Has `left` called when the element that tracks `own` had the focus in the last frame and has it
+/// no more in the new one: something else has it, or the element is not on screen. When the person
+/// goes to another window or comes back it is called too if the element has no focus on screen,
+/// also when it had none before: a focus that moves in between is not told.
+pub(crate) fn on_left<T: 'static>(
+    own: &FocusHandle,
+    left: fn(&mut T, &mut Context<T>),
+    window: &mut Window,
+    cx: &mut Context<T>,
+) -> Subscription {
+    let focus = own.clone();
+    let look = move |this: &mut T, window: &mut Window, cx: &mut Context<T>| {
+        // The framework says so too when the person goes to another window, and the focus stays.
+        if !(focus.is_focused(window) && focus.is_rendered(window)) {
+            left(this, cx);
+        }
+    };
+    // Of a focus that moves in a window that is not active it says nothing.
+    let comes_back = cx.observe_window_activation(window, look.clone());
+    Subscription::join(cx.on_blur(own, window, look), comes_back)
+}
+
+/// Moves the focus of `window` to the first control in the element that tracks `around`. With none
+/// in it, or without that element on screen, the focus stays where it is.
+pub(crate) fn enter(around: &FocusHandle, window: &mut Window, cx: &mut App) {
+    let before = window.focused(cx);
+    window.focus(around, cx);
+    window.focus_next(cx);
+    if around.contains_focused(window, cx) && !around.is_focused(window) {
+        return;
+    }
+    match before {
+        Some(before) => window.focus(&before, cx),
+        None => window.blur(cx),
+    }
 }
 
 /// The handle of `id` in the window `key` (made on first use) and whether a sweep must be

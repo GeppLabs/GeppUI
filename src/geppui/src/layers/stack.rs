@@ -62,8 +62,6 @@ impl<H, F> Default for Says<H, F> {
 /// One open layer.
 struct Entry<H, F> {
     key: u64,
-    /// The name, which only a test asks for ([`Stack::layers`]).
-    #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
     id: SharedString,
     band: Band,
     /// The entries are in this order, and those of one priority in the order of opening.
@@ -272,8 +270,13 @@ impl<H, F> Stack<H, F> {
 
     /// What the innermost exclusive layer said.
     pub(super) fn exclusive(&self) -> Option<&F> {
+        self.keyboard().map(|(_, panel)| panel)
+    }
+
+    /// The name of the innermost exclusive layer, which has the keyboard, and what it said.
+    pub(super) fn keyboard(&self) -> Option<(&SharedString, &F)> {
         let mut inwards = self.entries.iter().rev();
-        inwards.find_map(|entry| entry.says.exclusive.as_ref())
+        inwards.find_map(|entry| Some((&entry.id, entry.says.exclusive.as_ref()?)))
     }
 
     /// What the innermost layer that hears Escape does then, if it does anything. An exclusive
@@ -285,7 +288,6 @@ impl<H, F> Stack<H, F> {
     }
 
     /// The open layers, from back to front.
-    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn layers(&self) -> impl DoubleEndedIterator<Item = (&SharedString, Band)> {
         self.entries.iter().map(|entry| (&entry.id, entry.band))
     }

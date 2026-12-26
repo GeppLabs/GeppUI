@@ -153,7 +153,8 @@ fn painted(window: &Window, index: usize) {
 
 /// The elements with an automation id that the window's last frame drew, in the order in which
 /// it placed them. That is the order of painting but for what is in layers.
-/// An id that appears twice is a duplicate on screen.
+/// An id that appears twice is a duplicate on screen. What a cached view repeats, as a
+/// [place](crate::views) does, was not drawn: refresh the window first to have all of it.
 pub fn elements(window: &Window) -> Vec<Shown> {
     let window = window.window_handle().window_id();
     REGISTRY.with_borrow(|registry| {
