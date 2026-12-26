@@ -5,8 +5,8 @@
 //! transition, a segmented control with a sliding indicator, and a widget board with a free
 //! area and a vertical stack (drag, resize, transfer with refusals, undo/redo, keyboard move,
 //! edit mode switched on and off, and announcements of each completed gesture in the host's
-//! language). A second window shows a virtual list of 100,000 rows and a tree of 1,000 folders
-//! ([`lists`]).
+//! language). A second window shows a virtual list of 100,000 rows, a tree of 1,000 folders and a
+//! flow of 5,000 notes ([`lists`]).
 #![forbid(unsafe_code)]
 
 use std::rc::Rc;

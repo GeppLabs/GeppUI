@@ -1,20 +1,22 @@
 //! A second window: a tab strip of documents (choose, close, drag or Ctrl+Shift+arrow to
 //! move), a virtual list of 100,000 generated rows (several can be selected) and a tree of
-//! 1,000 folders of 100 files each, side by side behind a splitter, with GeppUI's public API
-//! only. Only the rows on screen are built in a frame; the status line names the last row
-//! opened.
-use std::cell::RefCell;
+//! 1,000 folders of 100 files each, side by side behind a splitter, and under them a flow of 5,000
+//! notes of any length, with GeppUI's public API only. Only the rows and the notes on screen are
+//! built in a frame; the status line names the last row opened. A select goes to any of the notes,
+//! and a button writes on in the last one, whose end stays in view while the person is there.
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use geppui::{
-    ListRows, ListState, RowHeights, RowKey, RowState, SelectionMode, SplitSize, SplitterState,
-    TabItems, TabKey, TabState, TabStripState, TreeHierarchy, TreeNodes, TreeRow, TreeState, list,
-    splitter, tab_strip, tree,
+    FlowPart, FlowParts, FlowState, ListRows, ListState, PartKey, RowHeights, RowKey, RowState,
+    ScrollTo, SelectOption, SelectOptions, SelectionMode, SplitSize, SplitterState, TabItems,
+    TabKey, TabState, TabStripState, TreeHierarchy, TreeNodes, TreeRow, TreeState, button, flow,
+    list, select_from, splitter, tab_strip, tree,
 };
 use gpui::{
-    AnyElement, App, AppContext, Axis, Bounds, Context, IntoElement, ParentElement, Render,
-    SharedString, Styled, TitlebarOptions, Window, WindowBounds, WindowOptions, div, point, px,
-    size,
+    AnyElement, App, AppContext, Axis, Bounds, Context, FocusHandle, IntoElement, ParentElement,
+    Render, Role, SharedString, Styled, TitlebarOptions, Window, WindowBounds, WindowOptions, div,
+    point, px, size,
 };
 
 /// The open documents, by key: "Documento n".
@@ -71,6 +73,65 @@ impl ListRows for Generated {
                     .into_any_element()
             })
             .collect()
+    }
+}
+
+/// The generated notes: note `i` says the same words so many times that it goes on in other lines,
+/// and the last one so many `more`.
+#[derive(Default)]
+struct Notes {
+    more: Cell<usize>,
+}
+
+impl Notes {
+    const WORDS: &str = "e assim por diante, ";
+
+    fn times(&self, index: usize) -> usize {
+        let is_last = index + 1 == FlowParts::count(self);
+        index * 31 % 23 + if is_last { self.more.get() } else { 0 }
+    }
+    fn text(&self, index: usize) -> String {
+        let words = Self::WORDS.repeat(self.times(index));
+        format!("Nota {index}: {words}fim.")
+    }
+}
+
+impl FlowParts for Notes {
+    fn count(&self) -> usize {
+        5_000
+    }
+    fn key(&self, index: usize) -> PartKey {
+        index as PartKey
+    }
+    fn height(&self, index: usize, width: f32) -> f32 {
+        // It is asked for each note, so it goes by the length and makes no text. A letter is some 6px
+        // wide, a line 18px high.
+        let letters = 15 + self.times(index) * Self::WORDS.len();
+        let lines = (letters as f32 * 6.0 / width.max(1.0)).ceil();
+        lines * 18.0 + 8.0
+    }
+    fn render(&self, part: &FlowPart, _: &mut Window, _: &mut App) -> Option<AnyElement> {
+        let note = div().px(px(10.0)).py(px(4.0));
+        Some(note.child(self.text(part.index)).into_any_element())
+    }
+    fn revision(&self) -> u64 {
+        // There are as many notes as before, so this alone says that one changed.
+        self.more.get() as u64
+    }
+}
+
+/// The notes as the options of a select, each by its number.
+impl SelectOptions for Notes {
+    fn count(&self) -> usize {
+        FlowParts::count(self)
+    }
+    fn option(&self, index: usize) -> SelectOption {
+        let (value, label) = (format!("{index}"), format!("Nota {index}"));
+        SelectOption::from((value.into(), label.into()))
+    }
+    fn index_of(&self, value: &SharedString) -> Option<usize> {
+        let index = value.parse().ok();
+        index.filter(|index| *index < FlowParts::count(self))
     }
 }
 
@@ -145,12 +206,36 @@ struct Lists {
     split: SplitterState,
     list: ListState,
     tree: TreeState,
+    notes: Rc<Notes>,
+    notes_state: FlowState,
+    notes_focus: FocusHandle,
+    /// The note that was gone to last.
+    note: SharedString,
     opened: Rc<RefCell<String>>,
 }
 
 impl Render for Lists {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = geppui::theme(cx);
+        // Whoever reads the end of the notes goes on seeing it as they grow.
+        if self.notes_state.is_at_end() {
+            self.notes_state.scroll_to_end();
+        }
+        let goes_to = select_from("note", self.notes.clone(), self.note.clone())
+            .label("Ir para a nota")
+            .on_change(cx.listener(|lists, value: &SharedString, _, cx| {
+                lists.note = value.clone();
+                if let Some(index) = lists.notes.index_of(value) {
+                    lists.notes_state.scroll_to(index, ScrollTo::Top);
+                }
+                cx.notify();
+            }));
+        let writes_on = button("write-on")
+            .label("Continuar a última nota")
+            .on_click(cx.listener(|lists, _, _, cx| {
+                lists.notes.more.update(|more| more + 3);
+                cx.notify();
+            }));
         let (opened_row, opened_file) = (self.opened.clone(), self.opened.clone());
         let view = cx.entity().downgrade();
         let view2 = view.clone();
@@ -218,6 +303,30 @@ impl Render for Lists {
                             .bg(t.surface),
                     ),
             )
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.0))
+                    .child(div().w(px(180.0)).child(goes_to))
+                    .child(writes_on),
+            )
+            .child(
+                div()
+                    .h(px(120.0))
+                    .flex_none()
+                    .border_1()
+                    .border_color(t.border)
+                    .bg(t.surface)
+                    .child(
+                        flow("notes", &self.notes_state, self.notes.clone()).keyboard(
+                            &self.notes_focus,
+                            Role::ScrollView,
+                            "5.000 notas",
+                        ),
+                    ),
+            )
             .child(format!(
                 "Aberto: {}. Setas, Page Up/Down, Home/End; Shift estende, Ctrl+Espaço marca; \
                  Enter abre; digite o começo de um nome.",
@@ -230,7 +339,7 @@ impl Render for Lists {
 pub fn open(cx: &mut App) {
     let bounds = Bounds {
         origin: point(px(80.0), px(80.0)),
-        size: size(px(900.0), px(560.0)),
+        size: size(px(900.0), px(610.0)),
     };
     let opening = cx.open_window(
         WindowOptions {
@@ -242,7 +351,7 @@ pub fn open(cx: &mut App) {
             ..Default::default()
         },
         |_, cx| {
-            cx.new(|_| Lists {
+            cx.new(|cx| Lists {
                 tabs: {
                     let tabs = TabStripState::new();
                     tabs.set_active(Some(1));
@@ -252,6 +361,10 @@ pub fn open(cx: &mut App) {
                 split: SplitterState::new(SplitSize::new(420.0, 200.0, 640.0).with_default(420.0)),
                 list: ListState::new(RowHeights::Uniform(28.0), SelectionMode::Multiple),
                 tree: TreeState::new(24.0),
+                notes: Rc::default(),
+                notes_state: FlowState::new(),
+                notes_focus: cx.focus_handle(),
+                note: "0".into(),
                 opened: Rc::new(RefCell::new("nada".to_owned())),
             })
         },

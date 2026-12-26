@@ -19,9 +19,9 @@
 use std::collections::HashMap;
 
 use gpui::{
-    AnyWindowHandle, App, Context, Entity, FocusHandle, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, SharedString, Styled, Subscription, WeakFocusHandle, Window,
-    WindowId, canvas,
+    AnyWindowHandle, App, Bounds, Context, Entity, FocusHandle, InteractiveElement, IntoElement,
+    MouseButton, ParentElement, Pixels, SharedString, Styled, Subscription, WeakFocusHandle,
+    Window, WindowId, canvas,
 };
 
 use crate::metrics;
@@ -203,15 +203,27 @@ pub(crate) fn takes_press<E: InteractiveElement>(element: E) -> E {
     element.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
 }
 
+/// Room for the ring around a control, CSS pixels from the inside of its border.
+const RING: f32 = 4.0;
+
+/// Asks what scrolls around an element to show `place`, somewhere in it, with the room of a ring
+/// around that. All of it in view, nothing is asked. The element does so while it is prepainted.
+pub(crate) fn ask_to_be_seen(place: Bounds<Pixels>, window: &mut Window, cx: &App) {
+    let view = window.content_mask().bounds;
+    let is_seen = (view.top() <= place.top() && place.bottom() <= view.bottom())
+        && (view.left() <= place.left() && place.right() <= view.right());
+    if !is_seen {
+        window.request_autoscroll(place.dilate(metrics(window, cx).px(RING)));
+    }
+}
+
 /// A child of a control that tracks `own`, which shows nothing, for what [`track`] says.
 pub(crate) fn brings_into_view(
     own: &FocusHandle,
     window: &Window,
 ) -> Option<impl IntoElement + use<>> {
-    /// Room for the ring around the control, CSS pixels from the inside of its border.
-    const RING: f32 = 4.0;
     let own = own.is_focused(window).then(|| own.clone())?;
-    let ask = move |bounds: gpui::Bounds<gpui::Pixels>, window: &mut Window, cx: &mut App| {
+    let ask = move |bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
         if arrived(&own, window, cx) {
             window.request_autoscroll(bounds.dilate(metrics(window, cx).px(RING)));
         }

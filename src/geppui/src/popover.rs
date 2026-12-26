@@ -113,7 +113,7 @@ impl Popover {
         self.max_height = Some(height);
         self
     }
-    /// A fixed height of `min(height, available)` (`.plugins-menu`).
+    /// A fixed height of `min(height, available)`, however little is in it.
     pub fn height(mut self, height: f32) -> Self {
         self.max_height = Some(height);
         self.fixed_height = true;

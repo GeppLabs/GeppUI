@@ -11,14 +11,15 @@ use super::heights::Heights;
 use super::{ListRows, RowHeights, RowKey, SelectionMode};
 use crate::scrollbar::ScrollTarget;
 
-/// Where [`ListState::scroll_to`] puts a row.
+/// Where [`ListState::scroll_to`] puts a row, and [`crate::FlowState::scroll_to`] a part.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScrollTo {
-    /// Only as far as needed to show the whole row.
+    /// Only as far as needed to show all of it. Of a part that is higher than the view, a flow shows
+    /// the beginning.
     Nearest,
-    /// The row at the top of the viewport.
+    /// At the top of the view.
     Top,
-    /// The row in the middle of the viewport.
+    /// In the middle of the view.
     Center,
 }
 

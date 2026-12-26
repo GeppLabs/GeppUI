@@ -383,7 +383,7 @@ impl Button {
         self.primary = true;
         self
     }
-    /// Accent-soft surface with an accent border and icon (the header Plugins button).
+    /// Accent-soft surface with an accent border and icon, for one that stands out among others.
     pub fn accent(mut self) -> Self {
         self.accent = true;
         self

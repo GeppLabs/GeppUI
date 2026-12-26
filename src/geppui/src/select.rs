@@ -5,6 +5,11 @@
 //! scrolls and draws only the options in view, so a list of thousands costs what one of a dozen
 //! does. An option is one line, cut at its end when it does not fit.
 //!
+//! The options are a list that the program gives at each frame ([`select`]), or a source of its own
+//! that is asked for them ([`select_from`]): a closed control asks for the chosen one alone, an open
+//! list for those in view, and a key for those it passes. A press chooses the option that is drawn
+//! under it, whatever the source would say by then.
+//!
 //! It opens below the control, or above it when the options do not fit below and there is more room
 //! above, so that the control stays in sight. Without room for one option on either side it shows
 //! one all the same, over a part of the control.
@@ -47,7 +52,7 @@ struct SelectState {
 
 impl SelectState {
     fn point(&mut self, choices: &Choices, at: Option<usize>, strategy: ScrollStrategy) {
-        self.pointed = at.map(|at| choices.options[at].value.clone());
+        self.pointed = at.map(|at| choices.options.option(at).value);
         if let Some(at) = at {
             self.scroll.scroll_to_item(at, strategy);
         }
@@ -82,11 +87,47 @@ impl From<(SharedString, SharedString)> for SelectOption {
     }
 }
 
-/// A dropdown with its anchored option list; build it with [`select`].
+/// The options of a [`select_from`], made from the program's own data as they are asked for. They are
+/// the same from the beginning of a frame to its end; when they changed, the next one shows it.
+pub trait SelectOptions {
+    /// The number of options.
+    fn count(&self) -> usize;
+    /// Option `index`, one of [`SelectOptions::count`], no value twice.
+    fn option(&self, index: usize) -> SelectOption;
+    /// The index of the option of this value, if one has it. Asked for in every frame, also of a closed
+    /// control, and when a key is pressed: with many options it is to come from what the value says, or
+    /// from an index of the values, and not from going through them.
+    fn index_of(&self, value: &SharedString) -> Option<usize>;
+    /// Whether nobody can choose option `index` now ([`SelectOption::disabled`]). The default makes
+    /// the option. Asked for each one that a key passes.
+    fn is_disabled(&self, index: usize) -> bool {
+        self.option(index).disabled
+    }
+}
+
+/// The options that a program gave as a list.
+struct Given(Vec<SelectOption>);
+
+impl SelectOptions for Given {
+    fn count(&self) -> usize {
+        self.0.len()
+    }
+    fn option(&self, index: usize) -> SelectOption {
+        self.0[index].clone()
+    }
+    fn index_of(&self, value: &SharedString) -> Option<usize> {
+        self.0.iter().position(|option| option.value == *value)
+    }
+    fn is_disabled(&self, index: usize) -> bool {
+        self.0[index].disabled
+    }
+}
+
+/// A dropdown with its anchored option list; build it with [`select`] or [`select_from`].
 #[derive(IntoElement)]
 pub struct Select {
     id: SharedString,
-    options: Vec<SelectOption>,
+    options: Rc<dyn SelectOptions>,
     selected: SharedString,
     label: Option<SharedString>,
     caption: Option<SharedString>,
@@ -107,9 +148,20 @@ pub fn select(
     options: Vec<impl Into<SelectOption>>,
     selected: impl Into<SharedString>,
 ) -> Select {
+    let options = options.into_iter().map(Into::into).collect();
+    select_from(id, Rc::new(Given(options)), selected)
+}
+
+/// [`select`], with options that are made as they are asked for: for many of them, or for a control
+/// that is drawn often.
+pub fn select_from(
+    id: impl Into<SharedString>,
+    options: Rc<dyn SelectOptions>,
+    selected: impl Into<SharedString>,
+) -> Select {
     Select {
         id: id.into(),
-        options: options.into_iter().map(Into::into).collect(),
+        options,
         selected: selected.into(),
         label: None,
         caption: None,
@@ -175,8 +227,10 @@ impl Select {
 /// What the keys, the rows and the closed control read of a select while a frame lasts.
 struct Choices {
     id: SharedString,
-    options: Vec<SelectOption>,
-    /// The place of the chosen option, if it is one of them.
+    options: Rc<dyn SelectOptions>,
+    /// The value of the chosen option.
+    selected: SharedString,
+    /// Its place in the frame, if it is one of them.
     chosen: Option<usize>,
     /// The size of the options' text.
     size: f32,
@@ -185,26 +239,29 @@ struct Choices {
 
 impl Choices {
     fn can(&self, at: usize) -> bool {
-        self.options.get(at).is_some_and(|option| !option.disabled)
+        at < self.options.count() && !self.options.is_disabled(at)
+    }
+
+    /// The place that the chosen option has by now: the options may have changed since the frame that
+    /// a key or a press is heard in.
+    fn chosen_now(&self) -> Option<usize> {
+        self.options.index_of(&self.selected)
     }
 
     /// The place of the option that the keyboard points at, if it is still one of them.
     fn pointed(&self, state: &SelectState) -> Option<usize> {
-        let value = state.pointed.as_ref()?;
-        self.options
-            .iter()
-            .position(|option| option.value == *value)
+        self.options.index_of(state.pointed.as_ref()?)
     }
 
     /// The next option that can be chosen after `from`, or `from` when there is none.
     fn after(&self, from: Option<usize>) -> Option<usize> {
-        let mut next = from.map_or(0, |at| at + 1)..self.options.len();
+        let mut next = from.map_or(0, |at| at + 1)..self.options.count();
         next.find(|at| self.can(*at)).or(from)
     }
 
     /// The one before `from`, or `from` when there is none.
     fn before(&self, from: Option<usize>) -> Option<usize> {
-        let mut before = (0..from.unwrap_or(self.options.len())).rev();
+        let mut before = (0..from.unwrap_or(self.options.count())).rev();
         before.find(|at| self.can(*at)).or(from)
     }
 
@@ -216,16 +273,16 @@ impl Choices {
         self.before(None)
     }
 
-    /// Tells that the person chose the option at `at`.
-    fn pick(&self, at: usize, window: &mut Window, cx: &mut App) {
-        if let (Some(pick), Some(option)) = (&self.pick, self.options.get(at)) {
-            pick(&option.value, window, cx);
+    /// Tells that the person chose the option of this value.
+    fn pick(&self, value: &SharedString, window: &mut Window, cx: &mut App) {
+        if let Some(pick) = &self.pick {
+            pick(value, window, cx);
         }
     }
 }
 
 impl RenderOnce for Select {
-    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = crate::theme(cx);
         let m = metrics(window, cx);
         let key = ElementId::Name(SharedString::from(format!("{}::select", self.id)));
@@ -235,17 +292,18 @@ impl RenderOnce for Select {
             .use_keyed_state(anchor_key, cx, |_, _| AnchorHandle::default())
             .read(cx)
             .clone();
-        if self.disabled || self.options.is_empty() {
+        if self.disabled || self.options.count() == 0 {
             state.update(cx, |state, _| state.open = false);
         }
         let open = state.read(cx).open;
-        let options = std::mem::take(&mut self.options);
-        let chosen = options.iter().position(|own| own.value == self.selected);
-        let current = chosen.map(|at| options[at].label.clone());
+        let options = self.options.clone();
+        let chosen = options.index_of(&self.selected);
+        let current = chosen.map(|at| options.option(at).label);
         let current = current.unwrap_or_default();
         let choices = Rc::new(Choices {
             id: self.id.clone(),
             options,
+            selected: self.selected.clone(),
             chosen,
             size: self.text.0.max(12.0),
             pick: self.on_change.clone(),
@@ -332,15 +390,16 @@ fn pressed(
 ) {
     let open = state.read(cx).open;
     if open && by_key {
-        match choices.pointed(state.read(cx)) {
-            Some(at) if choices.chosen == Some(at) => {}
-            Some(at) if choices.can(at) => choices.pick(at, window, cx),
+        let pointed = state.read(cx).pointed.clone();
+        match pointed.and_then(|value| Some((choices.options.index_of(&value)?, value))) {
+            Some((_, value)) if value == choices.selected => {}
+            Some((at, value)) if choices.can(at) => choices.pick(&value, window, cx),
             _ => return,
         }
     }
     state.update(cx, |state, cx| {
         state.open = !open;
-        let first = choices.chosen.or_else(|| choices.after(None));
+        let first = choices.chosen_now().or_else(|| choices.after(None));
         state.point(choices, first, ScrollStrategy::Center);
         cx.notify();
     });
@@ -370,9 +429,10 @@ fn moves<A: gpui::Action>(
             });
             return;
         }
-        let next = to(&choices, choices.chosen);
-        if let Some(at) = next.filter(|_| next != choices.chosen) {
-            choices.pick(at, window, cx);
+        let chosen = choices.chosen_now();
+        let next = to(&choices, chosen);
+        if let Some(at) = next.filter(|_| next != chosen) {
+            choices.pick(&choices.options.option(at).value, window, cx);
         }
     }
 }
@@ -397,3 +457,5 @@ fn closes<A: gpui::Action>(
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_from;

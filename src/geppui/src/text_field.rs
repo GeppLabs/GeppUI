@@ -10,7 +10,8 @@
 //!   ([`TextField::max_units`]);
 //! - a text that the program did not write ([`TextField::drawn_as`]): it is held as it was given
 //!   and drawn otherwise;
-//! - a state in which nobody can write in it ([`TextField::set_disabled`]).
+//! - a state in which nobody can write in it ([`TextField::set_disabled`]);
+//! - an edit by the person while the caret is out of view: what scrolls around the field shows it.
 //!
 //! UTF-16 offsets appear only at the platform input boundary (IME composition and the text
 //! ranges the platform asks for).
@@ -33,7 +34,7 @@ mod keys;
 mod units;
 
 use crate::field_words::next_boundary;
-use crate::focus::{takes_press, track};
+use crate::focus::{ask_to_be_seen, takes_press, track};
 
 pub use crate::field_words::{word_end, word_start};
 use crate::placed_line::PlacedLine;
@@ -80,6 +81,8 @@ pub struct TextField {
     /// The caret's blink.
     blink: crate::blink::CaretBlink,
     focused: bool,
+    /// An edit changed the text, and the next frame asks for the caret to be seen.
+    asks: bool,
     /// Hears that the focus is gone also when the field is not drawn again.
     blur: Option<Subscription>,
     /// Whether the last frame drew the caret.
@@ -135,6 +138,7 @@ impl TextField {
             stand: Default::default(),
             blink: Default::default(),
             focused: false,
+            asks: false,
             blur: None,
             #[cfg(test)]
             caret_shown: false,
@@ -288,8 +292,8 @@ impl TextField {
         self.caret_shown
     }
 
-    /// Clears the text as an edit: one undo step and [`TextFieldEvent::Changed`]. An empty
-    /// field stays as it is.
+    /// Clears the text as an edit: one undo step and [`TextFieldEvent::Changed`], and a field that
+    /// has the focus comes into view, as when a person writes in it. An empty field stays as it is.
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         let all = 0..self.text.len();
         self.replace(all, "", cx);
@@ -306,6 +310,12 @@ impl TextField {
     fn touch(&mut self, cx: &mut Context<Self>) {
         self.blink.restart(cx);
         cx.notify();
+    }
+
+    /// The text changed by an edit, and not because the program set it.
+    fn edited(&mut self, cx: &mut Context<Self>) {
+        self.asks = true;
+        self.touch(cx);
     }
 
     fn move_to(&mut self, offset: usize, cx: &mut Context<Self>) {
@@ -383,7 +393,7 @@ impl TextField {
         self.marked = None;
         // The last layout no longer matches the text.
         self.line = None;
-        self.touch(cx);
+        self.edited(cx);
         cx.emit(TextFieldEvent::Changed);
     }
 
@@ -406,7 +416,7 @@ impl TextField {
         self.marked = None;
         self.line = None;
         self.typing = false;
-        self.touch(cx);
+        self.edited(cx);
         cx.emit(TextFieldEvent::Changed);
     }
 
@@ -548,7 +558,7 @@ impl EntityInputHandler for TextField {
             }
         };
         self.reversed = false;
-        self.touch(cx);
+        self.edited(cx);
     }
 
     fn bounds_for_range(
@@ -791,17 +801,23 @@ impl Element for TextLine {
         // The caret in place of an empty selection, as the library's blink rule draws it.
         let has_caret = field.focused && field.selection.is_empty();
         let blink = field.blink.caret(has_caret, now, window, cx);
+        let place = point(origin.x + caret_x, bounds.top());
         let caret = blink.shown().then(|| Bounds {
-            origin: point(origin.x + caret_x, bounds.top()),
+            origin: place,
             size: size(m.px(1.0).max(px(1.0)), bounds.size.height),
         });
-        self.field.update(cx, |f, _| {
+        let asks = self.field.update(cx, |f, _| {
             f.scroll = scroll;
             #[cfg(test)]
             {
                 f.caret_shown = blink.shown();
             }
+            std::mem::take(&mut f.asks) && f.focused
         });
+        if asks {
+            let place = Bounds::new(place, size(px(0.0), bounds.size.height));
+            ask_to_be_seen(place, window, cx);
+        }
         blink.keep(&self.field, cx);
         Prepared {
             line,
@@ -854,3 +870,5 @@ mod tests_held;
 
 #[cfg(test)]
 mod tests_order;
+#[cfg(test)]
+mod tests_seen;

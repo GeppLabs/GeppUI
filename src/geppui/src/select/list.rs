@@ -56,7 +56,7 @@ pub(super) fn list(
 ) -> AnyElement {
     let t = crate::theme(cx);
     let m = metrics(window, cx);
-    let count = choices.options.len();
+    let count = choices.options.count();
     let bounds = anchor.bounds();
     let width = bounds.map_or(m.px(160.0), |own| own.size.width.max(m.px(120.0)));
     let control = bounds.unwrap_or_default();
@@ -157,16 +157,16 @@ fn option(
 ) -> impl IntoElement + use<> {
     let t = crate::theme(cx);
     let m = metrics(window, cx);
-    let own = &choices.options[at];
+    let own = choices.options.option(at);
     let (chosen, can) = (choices.chosen == Some(at), !own.disabled);
     let pointed = state.read(cx).pointed.as_ref() == Some(&own.value);
-    let (picks, closes) = (choices.clone(), state.clone());
+    let (picks, closes, value) = (choices.clone(), state.clone(), own.value.clone());
     div()
         .automation_id(format!("{}-option-{}", choices.id, own.value))
         .accessible_role(Role::ListBoxOption)
         .accessible_name(own.label.clone())
         .accessible_selected(chosen)
-        .accessible_position(at + 1, choices.options.len())
+        .accessible_position(at + 1, choices.options.count())
         .when(pointed && !chosen, |el| el.bg(t.control_hover))
         .w_full()
         .h(m.px(ROW))
@@ -183,8 +183,8 @@ fn option(
                 .hover(move |s| s.bg(t.control_hover))
                 .on_click(move |_, window, cx| {
                     close(&closes, cx);
-                    picks.pick(at, window, cx);
+                    picks.pick(&value, window, cx);
                 })
         })
-        .child(div().min_w_0().truncate().child(own.label.clone()))
+        .child(div().min_w_0().truncate().child(own.label))
 }

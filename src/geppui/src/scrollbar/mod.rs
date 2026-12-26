@@ -42,6 +42,18 @@ pub trait ScrollTarget {
     fn viewport(&self) -> Bounds<Pixels>;
     /// Moves the content to `offset` (already clamped by the caller).
     fn set_offset(&self, offset: Point<Pixels>);
+    /// Moves to the top of the content, which is at `offset`. What learns how high its content is while
+    /// it scrolls has a way of its own to go there ([`crate::FlowState`]). A target that stands for
+    /// another one hands this and [`ScrollTarget::scroll_to_end`] on to it, or it goes only where the
+    /// ends were taken to be. Sideways there is no such call: a horizontal thumb sets the offset.
+    fn scroll_to_start(&self, offset: Point<Pixels>) {
+        self.set_offset(offset);
+    }
+    /// Moves to the bottom of the content, which is at `offset` as far as is known; the rest is as in
+    /// [`ScrollTarget::scroll_to_start`].
+    fn scroll_to_end(&self, offset: Point<Pixels>) {
+        self.set_offset(offset);
+    }
 }
 
 impl ScrollTarget for ScrollHandle {
@@ -568,7 +580,7 @@ impl Scrollbar {
                         thumb,
                         bar.max,
                     );
-                    set_scrolled(target.as_ref(), vertical, to);
+                    drag(target.as_ref(), vertical, to, bar.max);
                     window.refresh();
                 }
                 return;
@@ -595,15 +607,29 @@ impl Scrollbar {
     }
 }
 
-/// Scrolls `target` along one axis to `scrolled` (zero or positive), keeping the other.
-fn set_scrolled(target: &dyn ScrollTarget, vertical: bool, scrolled: f32) {
+/// Where `target` is when it is scrolled along one axis to `scrolled` (zero or positive), keeping
+/// the other.
+fn scrolled_to(target: &dyn ScrollTarget, vertical: bool, scrolled: f32) -> Point<Pixels> {
     let offset = target.offset();
     let to = px(-scrolled);
-    target.set_offset(if vertical {
+    if vertical {
         point(offset.x, to)
     } else {
         point(to, offset.y)
-    });
+    }
+}
+
+/// The thumb was dragged to where `target` is at `to`, of `max` at the most. An end of the track is
+/// that end of the content, wherever it is.
+fn drag(target: &dyn ScrollTarget, vertical: bool, to: f32, max: f32) {
+    let offset = scrolled_to(target, vertical, to);
+    if vertical && to <= 0.0 {
+        target.scroll_to_start(offset);
+    } else if vertical && to >= max {
+        target.scroll_to_end(offset);
+    } else {
+        target.set_offset(offset);
+    }
 }
 
 /// One page (seven eighths of the viewport) or one `step` of `press` along one axis of
@@ -624,5 +650,5 @@ fn scroll_by(target: &dyn ScrollTarget, vertical: bool, press: Press, step: f32)
         Press::Thumb(_) => return,
     };
     let scrolled = (-f32::from(offset) + delta).clamp(0.0, f32::from(max).max(0.0));
-    set_scrolled(target, vertical, scrolled);
+    target.set_offset(scrolled_to(target, vertical, scrolled));
 }

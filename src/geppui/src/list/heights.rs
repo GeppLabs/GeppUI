@@ -1,4 +1,5 @@
-//! Row heights and their running sums, in CSS pixels.
+//! The heights of what lies one below the other, and their running sums, in CSS pixels: the rows of
+//! a list, or the parts of a flow, which may have none.
 //!
 //! Uniform rows need nothing but the count and the height. Rows of their own heights keep
 //! one height per row and a Fenwick tree of the running sums (doubles, so a hundred
@@ -33,6 +34,15 @@ pub(crate) fn sparse_enough(differ: usize, count: usize) -> bool {
     differ <= 2048 && differ * 16 <= count.max(16)
 }
 
+/// `height`, or none for one that is less, has no end or is no number.
+fn no_less_than_none(height: f32) -> f32 {
+    if height.is_finite() {
+        height.max(0.0)
+    } else {
+        0.0
+    }
+}
+
 impl Heights {
     /// `count` rows of `height` each.
     pub fn uniform(count: usize, height: f32) -> Self {
@@ -44,7 +54,12 @@ impl Heights {
 
     /// Rows of these heights (each at least one pixel), in one pass.
     pub fn varied(heights: Vec<f32>) -> Self {
-        let heights: Vec<f32> = heights.into_iter().map(|h| h.max(1.0)).collect();
+        Self::exact(heights.into_iter().map(|h| h.max(1.0)).collect())
+    }
+
+    /// Rows of these heights as they are, in one pass. One that is no height counts as none.
+    pub fn exact(heights: Vec<f32>) -> Self {
+        let heights: Vec<f32> = heights.into_iter().map(no_less_than_none).collect();
         let mut sums = vec![0.0; heights.len() + 1];
         for (i, height) in heights.iter().enumerate() {
             let at = i + 1;
@@ -237,6 +252,32 @@ impl Heights {
         Some(row.min(count - 1))
     }
 
+    /// The first row from `from` on that has a height; none when no more have one. It costs the same
+    /// for a hundred thousand in a row without any.
+    pub fn next_high(&self, from: usize) -> Option<usize> {
+        let mut at = from;
+        while at < self.count() && self.height(at) <= 0.0 {
+            // What covers the depth where they all are is the first one below them. Past the last row
+            // there is none, and what rounding left of a sum is no more than a step.
+            at = self.at(self.top(at))?.max(at + 1);
+        }
+        (at < self.count()).then_some(at)
+    }
+
+    /// The last row before `end` that has a height; the rest is as in [`Heights::next_high`].
+    pub fn last_high(&self, end: usize) -> Option<usize> {
+        let mut end = end.min(self.count());
+        while end > 0 && self.height(end - 1) <= 0.0 {
+            let top = self.top(end);
+            if top <= 0.0 {
+                return None;
+            }
+            // The one that covers what is right above them.
+            end = (self.at(top.next_down())? + 1).min(end - 1);
+        }
+        end.checked_sub(1)
+    }
+
     /// Changes the height of row `index` (each at least one pixel); returns the change.
     /// Uniform rows keep theirs.
     pub fn set(&mut self, index: usize, height: f32) -> f64 {
@@ -270,13 +311,19 @@ impl Heights {
             }
             return new - old;
         }
+        self.set_exact(index, height.max(1.0))
+    }
+
+    /// Changes the height of row `index` to what it is, also to none; returns the change. Only rows
+    /// that have one height each ([`Heights::exact`]) take it.
+    pub fn set_exact(&mut self, index: usize, height: f32) -> f64 {
         let Self::Varied { heights, sums } = self else {
             return 0.0;
         };
         let Some(old) = heights.get_mut(index) else {
             return 0.0;
         };
-        let height = height.max(1.0);
+        let height = no_less_than_none(height);
         let delta = f64::from(height) - f64::from(*old);
         if delta == 0.0 {
             return 0.0;
@@ -326,6 +373,50 @@ mod tests {
             0.0,
             "an unchanged height changes nothing"
         );
+    }
+
+    #[test]
+    fn rows_without_a_height_are_passed_at_once() {
+        let mut heights = vec![0.0_f32; 1_000];
+        for at in [3, 4, 500] {
+            heights[at] = 20.3;
+        }
+        let mut h = Heights::exact(heights);
+        let next = [0, 3, 4, 5, 500, 501, 1_000, 2_000].map(|from| h.next_high(from));
+        assert_eq!(
+            next,
+            [
+                Some(3),
+                Some(3),
+                Some(4),
+                Some(500),
+                Some(500),
+                None,
+                None,
+                None
+            ]
+        );
+        let last = [0, 3, 4, 5, 500, 501, 1_000, 2_000].map(|end| h.last_high(end));
+        assert_eq!(
+            last,
+            [
+                None,
+                None,
+                Some(3),
+                Some(4),
+                Some(4),
+                Some(500),
+                Some(500),
+                Some(500)
+            ]
+        );
+        h.set_exact(700, 0.1);
+        assert_eq!(
+            (h.next_high(501), h.last_high(1_000)),
+            (Some(700), Some(700))
+        );
+        assert_eq!(Heights::uniform(10, 24.0).next_high(4), Some(4));
+        assert_eq!(Heights::exact(Vec::new()).last_high(4), None);
     }
 
     /// The table of `count` rows of 24px but `own`, as a sparse one and as one height per

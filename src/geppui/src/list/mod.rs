@@ -4,7 +4,9 @@
 //!
 //! A host implements [`ListRows`] over its own data (the count, a stable key per row, its
 //! name, and the elements of a range of rows), keeps a [`ListState`] in its view and draws
-//! [`list`] with both. Rows are all one height ([`RowHeights::Uniform`]), have heights the
+//! [`list`] with both. A list is for rows that a person chooses among; many parts of any height that
+//! are read, or used in their place, are for a [`crate::flow`](mod@crate::flow), and content that is
+//! small enough to build whole for a [`crate::scroll_area`]. Rows are all one height ([`RowHeights::Uniform`]), have heights the
 //! provider gives ([`RowHeights::Known`], read once per change of the data), or are
 //! measured as they are first shown ([`RowHeights::Measured`], kept by key). The rows' running
 //! heights live in a structure whose lookups grow with the logarithm of the count, so a

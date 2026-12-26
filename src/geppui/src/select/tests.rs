@@ -180,14 +180,13 @@ fn a_list_goes_where_it_has_room() {
 #[test]
 fn a_pair_is_an_option() {
     let listed = select("listed", vec![("a".into(), "A".into())], "a");
-    assert_eq!(
-        listed.options,
-        [SelectOption::from(("a".into(), "A".into()))]
-    );
+    let first = SelectOption::from(("a".into(), "A".into()));
+    assert_eq!(listed.options.count(), 1);
+    assert_eq!(listed.options.option(0), first);
     let hours = (0..2).map(|at| (at.to_string().into(), format!("{at}:00").into()));
     let collected = select("collected", hours.collect(), "a");
     let second = SelectOption::from(("1".into(), "1:00".into()));
-    assert_eq!(collected.options[1], second);
+    assert_eq!(collected.options.option(1), second);
 }
 
 /// The bounds of the options on screen, together.
