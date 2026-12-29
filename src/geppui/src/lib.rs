@@ -97,6 +97,7 @@ pub use motion::{CubicBezier, Transition, Tween};
 pub use outline::{css_dashed_border, dashed_outline, outline_geometry};
 pub use popover::{Placement, Popover, menu_item, popover, popover_heading};
 pub use pressable::{FocusRing, PressState, Pressable, pressable};
+pub use rich_text::{RichText, RichTextLabels, WholeText, rich_text};
 pub use scroll::{ScrollArea, bars_needed, scroll_area};
 pub use scrollbar::{ScrollTarget, Scrollbar, ScrollbarStyle, scrollbar};
 pub use segmented::{Segment, SegmentedControl, segmented};

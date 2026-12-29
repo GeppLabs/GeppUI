@@ -1,6 +1,6 @@
 //! The texts GeppUI's primitives show on their own: a dialog's close button, a framed text
 //! input's clear button, the message of a required field left empty, a spacing guide's
-//! measure and the code editor's texts.
+//! measure, the code editor's texts and those beside a formatted text.
 //!
 //! They are English by default. A host that shows another language installs its own with
 //! [`Labels::install`] (again whenever its language changes); every primitive reads them
@@ -12,6 +12,7 @@ use std::sync::LazyLock;
 use gpui::{App, Global, SharedString};
 
 use crate::editor::EditorLabels;
+use crate::rich_text::RichTextLabels;
 
 /// Every text GeppUI shows without its caller passing it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,6 +28,9 @@ pub struct Labels {
     pub spacing: SharedString,
     /// The code editor and its find widget.
     pub editor: EditorLabels,
+    /// A formatted text ([`crate::rich_text`](mod@crate::rich_text)): the controls of its code and what is
+    /// said of its blocks.
+    pub rich_text: RichTextLabels,
 }
 
 impl Default for Labels {
@@ -38,6 +42,7 @@ impl Default for Labels {
             value_missing: "Please fill out this field.".into(),
             spacing: "{0}px".into(),
             editor: EditorLabels::default(),
+            rich_text: RichTextLabels::default(),
         }
     }
 }

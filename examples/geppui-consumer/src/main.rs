@@ -15,6 +15,8 @@ mod board;
 mod items;
 mod lists;
 mod setup;
+#[cfg(all(test, target_os = "windows"))]
+mod tests_texts;
 
 use board::{Kind, Model, Zone, refusal_text};
 use geppui::{

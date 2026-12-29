@@ -1,7 +1,7 @@
 //! The signs at the beginning of a line, each by itself. A line is the rest of one here: what it
 //! stands in was taken from it before.
 use super::Mark;
-use super::limits::looked_at;
+use super::limits::{NUMBER_MAX, looked_at};
 
 /// The columns of a tab where a line begins.
 const TAB: usize = 4;
@@ -124,10 +124,11 @@ pub(super) fn is_table(line: &str) -> bool {
 /// The mark of the list item that begins at `line`, and what is after it and one space.
 pub(super) fn item(line: &str) -> Option<(Mark, &str)> {
     let text = trimmed(line);
-    let digits = text.bytes().take(10).take_while(u8::is_ascii_digit).count();
+    let digits = text.bytes().take(NUMBER_MAX + 1);
+    let digits = digits.take_while(u8::is_ascii_digit).count();
     let (mark, rest) = match digits {
         0 => (Mark::Bullet, text.strip_prefix(['-', '*', '+'])?),
-        1..=9 => {
+        1..=NUMBER_MAX => {
             let number = text[..digits].parse().ok()?;
             let rest = text[digits..].strip_prefix(['.', ')'])?;
             (Mark::Number(number), rest)

@@ -25,30 +25,51 @@
 //! assert_eq!(&*reader.blocks()[1].text, "Some text");
 //! assert_eq!(reader.blocks()[0].kind, BlockKind::Heading(1));
 //! ```
+//!
+//! A [`RichText`] draws the blocks, as parts of a [`crate::flow`] or, when they are few, in a column
+//! ([`rich_text`]).
 use std::ops::Range;
 use std::sync::Arc;
 
-use limits::{BLOCK_MAX, TEXT_MAX, looked_at};
+use limits::{BLOCK_MAX, TEXT_MAX, looked_at, room_of};
 use lines::{LinePart, Lines};
 
 mod address;
+mod block;
 mod characters;
+mod code;
+mod code_lines;
 mod inline;
+mod labels;
 mod languages;
 pub mod limits;
 mod lines;
 mod over;
+mod parts;
+mod shown;
+mod sideways;
 mod signs;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_code;
 #[cfg(test)]
 mod tests_hostile;
 #[cfg(test)]
 mod tests_inline;
 #[cfg(test)]
+mod tests_lines;
+#[cfg(test)]
+mod tests_look;
+#[cfg(test)]
+mod tests_parts;
+#[cfg(test)]
 mod tests_pieces;
 #[cfg(test)]
 mod tests_shown;
+
+pub use labels::RichTextLabels;
+pub use shown::{RichText, WholeText, rich_text};
 
 /// A part of a text that stands on lines of its own.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -241,6 +262,7 @@ pub fn text_to_copy(text: &str) -> String {
         blocks,
         ..
     } = &mut reader;
+    lines.blanks = Some(Vec::new());
     let mut add = |line: &str, part: LinePart| {
         let code = lines.read(line, part, blocks);
         if lines.full {
@@ -256,6 +278,18 @@ pub fn text_to_copy(text: &str) -> String {
     }
     if let Some((line, part)) = rest.last() {
         add(line, part);
+    }
+    lines.end_leaf(blocks);
+    let mut in_code = lines.blanks.take().unwrap_or_default().into_iter();
+    if in_code.as_slice().contains(&true) {
+        let marked = copy.chars().map(|c| {
+            if characters::other_blank(c) && in_code.next() == Some(true) {
+                characters::MARK
+            } else {
+                c
+            }
+        });
+        copy = marked.collect();
     }
     // Each line has its line feed before it here.
     if copy.starts_with('\n') {
@@ -282,15 +316,20 @@ struct Rest {
 
 impl Rest {
     /// The next line that ended, without its end, or the next part of a line that is longer than a
-    /// block. Where such a line is cut depends on its first bytes alone, and so not on the pieces that
-    /// it came in: after a space in the second half of them, or else at a letter.
+    /// block. Where such a line is cut depends on its first letters alone, and so not on the pieces that
+    /// it came in: after a space or a sign that ends a part of a sentence, in the second half of them, or
+    /// else at a letter.
     fn next(&mut self) -> Option<(&str, LinePart)> {
         let (from, rest) = (self.at, self.within);
         let text = &self.text[from..];
-        let first = &text.as_bytes()[..text.len().min(BLOCK_MAX + 1)];
-        let end = first.iter().position(|b| *b == b'\n');
-        looked_at(end.unwrap_or(first.len()));
-        if let Some(end) = end {
+        let mut room = BLOCK_MAX;
+        let end = text.char_indices().find(|(_, letter)| {
+            let left = room.checked_sub(room_of(*letter));
+            room = left.unwrap_or_default();
+            *letter == '\n' || left.is_none()
+        });
+        looked_at(end.map_or(text.len(), |(end, _)| end));
+        if let Some((end, '\n')) = end {
             self.within = false;
             self.at += end + 1;
             let part = LinePart {
@@ -299,16 +338,16 @@ impl Rest {
             };
             return Some((without_return(&self.text[from..from + end]), part));
         }
-        if text.len() <= BLOCK_MAX {
+        let Some((end, _)) = end else {
             self.text.drain(..from);
             self.text.shrink_to(2 * BLOCK_MAX);
             self.at = 0;
             return None;
-        }
-        let end = text.floor_char_boundary(BLOCK_MAX);
-        let half = BLOCK_MAX / 2;
-        let space = first[half..end].iter().rposition(|b| *b == b' ');
-        let end = space.map_or(end, |space| half + space + 1);
+        };
+        let first = &text[..end];
+        let last = first.char_indices().rfind(|(_, letter)| parts(*letter));
+        let last = last.filter(|(at, _)| *at >= end / 2);
+        let end = last.map_or(end, |(at, letter)| at + letter.len_utf8());
         self.within = true;
         self.at += end;
         let part = LinePart {
@@ -327,6 +366,12 @@ impl Rest {
         let text = &self.text[self.at..];
         (!text.is_empty()).then(|| (without_return(text), part))
     }
+}
+
+/// Whether a line may be cut after `letter`: a space, or one of the signs that stand for it where words
+/// have none between them.
+fn parts(letter: char) -> bool {
+    matches!(letter, ' ' | '\u{3001}' | '\u{3002}' | '\u{ff0c}')
 }
 
 /// `line` without the U+000D before its end.

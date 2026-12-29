@@ -53,10 +53,11 @@ cargo test --locked --workspace -- --test-threads=2
 cargo deny --locked check -W unmaintained
 # in examples/geppui-consumer:
 cargo build --locked --target-dir ../../target
+cargo test --locked --target-dir ../../target
 cargo deny --locked check -W unmaintained
 ```
 
-Record passed, failed, blocked and unexecuted checks separately. CI (`.github/workflows/checks.yml`) runs the same, with a secret scan of the whole history.
+Record passed, failed, blocked and unexecuted checks separately. CI (`.github/workflows/checks.yml`) runs the same, with a secret scan of the whole history, but for the tests of the example program, which draw with the fonts of the system.
 
 ## GeppIO
 

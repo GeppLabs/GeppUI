@@ -1,7 +1,7 @@
 //! A text that comes in pieces gives what the whole one gives, and costs its end alone.
-use super::limits::{BLOCK_MAX, BLOCKS_MAX, CODE_LINES, LOOKED_AT, TEXT_MAX};
+use super::limits::{BLOCK_LINES, BLOCK_MAX, BLOCKS_MAX, LOOKED_AT, TEXT_MAX};
 use super::tests::{read, said};
-use super::{Block, BlockKind, Reader};
+use super::{Block, BlockKind, GoesOn, Reader};
 
 /// Texts whose blocks depend on more than one line or on more than one sign.
 fn texts() -> Vec<String> {
@@ -42,7 +42,7 @@ fn texts() -> Vec<String> {
         long(" ", BLOCK_MAX),
         long("\u{444}", BLOCK_MAX)
     ));
-    texts.push(format!("```\n{}", long("line\n", 5 * CODE_LINES * 2)));
+    texts.push(format!("```\n{}", long("line\n", 5 * BLOCK_LINES * 2)));
     texts.push(long("a line of a paragraph\n", BLOCK_MAX * 2));
     texts.push(format!("{}\r\nb\r\n", "a".repeat(BLOCK_MAX)));
     texts.push(format!("{}\nb", "a".repeat(BLOCK_MAX)));
@@ -170,13 +170,87 @@ fn a_long_line_and_a_long_block_go_on_in_others() {
             .all(|b| self::said(b).starts_with("/p a line"))
     );
 
-    let code = format!("```\n{}```", "x\n".repeat(CODE_LINES * 2 + 1));
+    let code = format!("```\n{}```", "x\n".repeat(BLOCK_LINES * 2 + 1));
     let lines: Vec<_> = read(&code)
         .blocks()
         .iter()
         .map(|b| b.text.lines().count())
         .collect();
-    assert_eq!(lines, [CODE_LINES, CODE_LINES, 1]);
+    assert_eq!(lines, [BLOCK_LINES, BLOCK_LINES, 1]);
+}
+
+#[test]
+fn a_block_has_room_for_what_can_be_laid_out_at_once() {
+    let letters = [
+        ("a", 8192),
+        ("\u{444}", 4096),
+        ("\u{2026}", 8192 / 3),
+        ("\u{5d0}", 1024),
+        ("\u{915}", 512),
+        ("\u{4e00}", 512),
+        ("\u{1f600}", 512),
+    ];
+    for (letter, most) in letters {
+        // In one line, and in short ones.
+        for text in [
+            letter.repeat(3 * most),
+            format!("{}\n", letter.repeat(100)).repeat(150),
+        ] {
+            for text in [text.clone(), format!("```\n{text}")] {
+                let reader = read(&text);
+                let sizes = reader
+                    .blocks()
+                    .iter()
+                    .map(|block| block.text.chars().count());
+                let sizes: Vec<usize> = sizes.collect();
+                assert!(
+                    sizes.iter().all(|size| *size <= most),
+                    "{letter}: {sizes:?}"
+                );
+                assert!(
+                    sizes[0] > most - 101 || sizes[0] == 101 * BLOCK_LINES - 1,
+                    "{letter}: {sizes:?}"
+                );
+            }
+        }
+    }
+    // Short lines fill a paragraph too, and it goes on with the next one.
+    let reader = read(&"a\n".repeat(BLOCK_LINES + 1));
+    let blocks: Vec<_> = reader
+        .blocks()
+        .iter()
+        .map(|block| (block.text.len(), block.goes_on))
+        .collect();
+    assert_eq!(
+        blocks,
+        [(2 * BLOCK_LINES - 1, None), (1, Some(GoesOn::NextLine))]
+    );
+}
+
+#[test]
+fn a_long_line_is_cut_after_a_word_or_a_part_of_a_sentence() {
+    for (letter, last) in [
+        ("a", " "),
+        ("\u{4e00}", "\u{3002}"),
+        ("\u{4e00}", "\u{ff0c}"),
+        ("\u{4e00}", "\u{3001}"),
+    ] {
+        let text = format!("{}{last}", letter.repeat(99)).repeat(200);
+        let reader = read(&text);
+        let ends = reader
+            .blocks()
+            .iter()
+            .all(|block| block.text.ends_with(last));
+        assert!(ends && reader.blocks().len() > 2, "{letter}{last}");
+        assert!(
+            reader.blocks()[1..]
+                .iter()
+                .all(|block| block.goes_on == Some(GoesOn::SameLine))
+        );
+    }
+    // One in the first half of the line cuts nothing.
+    let reader = read(&format!("a {}", "b".repeat(2 * BLOCK_MAX)));
+    assert_eq!(reader.blocks()[0].text.len(), BLOCK_MAX);
 }
 
 #[test]

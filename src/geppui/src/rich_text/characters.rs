@@ -37,7 +37,7 @@ const UNSEEN: &[(char, char)] = &[
     ('\u{fff0}', '\u{ffff}'),    // specials
     ('\u{110bd}', '\u{110bd}'),  // Kaithi number sign
     ('\u{110cd}', '\u{110cd}'),  // Kaithi number sign above
-    ('\u{13430}', '\u{1343f}'),  // Egyptian hieroglyph format controls
+    ('\u{13430}', '\u{13442}'),  // Egyptian hieroglyph format controls and blanks
     ('\u{1bca0}', '\u{1bca3}'),  // shorthand format controls
     ('\u{1d159}', '\u{1d159}'),  // empty note
     ('\u{1d173}', '\u{1d17a}'),  // musical format controls
@@ -56,7 +56,7 @@ fn unseen(c: char) -> bool {
 }
 
 /// Whether `c` stands over, under or around the letter before it.
-fn over(c: char) -> bool {
+pub(super) fn over(c: char) -> bool {
     let c = u32::from(c);
     // Edges before it: an odd number of them is within a range.
     let before = OVER.partition_point(|edge| *edge < c);
@@ -117,8 +117,13 @@ impl Joining {
 }
 
 /// Whether `c` joins, or says how a letter looks.
-fn joiner(c: char) -> bool {
+pub(super) fn joiner(c: char) -> bool {
     matches!(c, '\u{200c}' | '\u{200d}' | '\u{fe00}'..='\u{fe0f}')
+}
+
+/// Whether `c` is another blank than a space or a tab. No shell parts words by one.
+pub(super) fn other_blank(c: char) -> bool {
+    c.is_whitespace() && !matches!(c, ' ' | '\t' | '\n')
 }
 
 /// Whether what comes after `c` in a line may come to stand after the letter before it: `c` is a space,
@@ -129,8 +134,9 @@ fn gives_way(c: char) -> bool {
 
 /// Adds `line` to `out` as it is to be read and drawn: one character for one, with [`MARK`] for
 /// each that nobody sees, that moves what is beside it, or that would cover the lines around. A tab
-/// stays. A joiner stays where it joins something, and nowhere in `code`. What this gives is given
-/// again for itself, and also without the signs in it that did something.
+/// stays. A joiner stays where it joins something, and nowhere in `code`, where of all blanks only the
+/// space and the tab stay. What this gives is given again for itself, and also without the signs in it
+/// that did something.
 pub(super) fn mark(line: &str, code: bool, out: &mut String) {
     looked_at(line.len());
     let mut joining = Joining::default();
@@ -154,7 +160,8 @@ pub(super) fn mark(line: &str, code: bool, out: &mut String) {
                 letter: Some(c),
                 ..Joining::default()
             };
-            !unseen(c)
+            // In code another blank than a space parts no words, but looks as if it did.
+            !unseen(c) && !(code && other_blank(c))
         };
         if stays {
             out.push(c);

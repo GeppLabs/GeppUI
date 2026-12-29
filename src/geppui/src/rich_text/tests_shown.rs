@@ -33,7 +33,7 @@ const MARKED: [(char, char); 33] = [
     ('\u{fff0}', '\u{ffff}'),
     ('\u{110bd}', '\u{110bd}'),
     ('\u{110cd}', '\u{110cd}'),
-    ('\u{13430}', '\u{1343f}'),
+    ('\u{13430}', '\u{13442}'),
     ('\u{1bca0}', '\u{1bca3}'),
     ('\u{1d159}', '\u{1d159}'),
     ('\u{1d173}', '\u{1d17a}'),
@@ -56,6 +56,77 @@ fn a_character_that_nobody_sees_is_a_mark() {
     }
 }
 
+/// A shell takes a word with such a blank before a `#` for one word, and what comes after it is run. It
+/// looked like a comment.
+#[test]
+fn a_blank_that_is_no_space_is_a_mark_in_code() {
+    let blanks = ('\0'..=char::MAX).filter(|c| c.is_whitespace() && !c.is_control());
+    let blanks: Vec<char> = blanks.filter(|c| *c != ' ').collect();
+    assert!(
+        ["\u{a0}", "\u{2003}", "\u{202f}", "\u{205f}", "\u{3000}"]
+            .iter()
+            .all(|blank| blank.contains(&blanks[..]))
+    );
+    for blank in blanks {
+        let blocks = all(&format!("```\na{blank}# b\n```"));
+        assert!(blocks[0].ends_with("a\u{fffd}# b"), "{blank:?}");
+        let copied = code_to_copy(read(&format!("```\na{blank}# b\n```")).blocks(), 0);
+        assert_eq!(copied, "a\u{fffd}# b", "{blank:?}");
+    }
+    // The space and the tab are what they are, and a text may have the others.
+    assert_eq!(code_to_copy(read("```\na \tb\n```").blocks(), 0), "a \tb");
+    shows(&[("a\u{a0}b\u{3000}c", "a\u{a0}b\u{3000}c")]);
+}
+
+/// A short command is often written in a line. The words around it keep the blanks of typography.
+#[test]
+fn a_blank_in_a_code_between_backticks_is_a_mark_too() {
+    for (text, shown) in [
+        (
+            "5\u{a0}km `a\u{a0}# \tb`\u{a0}!",
+            "5\u{a0}km c{a_# \tb}\u{a0}!",
+        ),
+        ("`a\u{a0}b", "`a\u{a0}b"),
+        ("\\`a\u{a0}b`", "`a\u{a0}b`"),
+        // In two lines, in what holds them, and in a heading.
+        (
+            "> - ``a\u{2003}`\n> b\u{3000}c``\u{a0}d",
+            "c{a_`\nb_c}\u{a0}d",
+        ),
+        ("# a\u{a0}`b\u{a0}c`", "a\u{a0}c{b_c}"),
+        // A link that shows its signs, and a table, which always does.
+        (
+            "[a  `b\u{a0}c`](https://a.example)",
+            "[a  `b_c`](a{https://a.example})",
+        ),
+        ("| a\u{a0}b | `c\u{a0}d` |", "| a\u{a0}b | `c_d` |"),
+        // Each row of a table by itself.
+        ("| ` |\n| `c\u{a0}d` |\n| ` |", "| ` |\n| `c_d` |\n| ` |"),
+    ] {
+        // Beside other blocks with such blanks.
+        let text = format!("a\u{a0}b\n\n```\na\u{a0}b\n```\n{text}\n\n`a\u{a0}b`\u{a0}c");
+        let blocks = all(&text);
+        let marked = shown.replace('_', "\u{fffd}");
+        assert!(blocks[2].ends_with(&marked), "{:?}", blocks[2]);
+        assert!(
+            blocks[3].ends_with("c{a\u{fffd}b}\u{a0}c"),
+            "{:?}",
+            blocks[3]
+        );
+        // What is copied has the marks that are shown, and no other one.
+        let copied = text_to_copy(&text);
+        assert_eq!(copied.chars().count(), text.chars().count());
+        let changed = text
+            .chars()
+            .zip(copied.chars())
+            .filter(|(was, is)| was != is);
+        let marks = blocks.iter().map(|block| block.matches('\u{fffd}').count());
+        assert_eq!(changed.count(), marks.sum::<usize>(), "{copied:?}");
+        let again = text_to_copy(&copied);
+        assert_eq!((all(&copied), again), (blocks, copied));
+    }
+}
+
 /// Wherever it is, and in what is copied.
 #[test]
 fn a_character_that_nobody_sees_is_a_mark_everywhere() {
@@ -66,6 +137,8 @@ fn a_character_that_nobody_sees_is_a_mark_everywhere() {
         '\u{200b}',
         '\u{2028}',
         '\u{202e}',
+        '\u{13441}',
+        '\u{13442}',
         '\u{e0041}',
     ] {
         let marks = |text: &str| text.replace(c, "\u{fffd}");

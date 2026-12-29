@@ -14,5 +14,9 @@ geppui-board-view = { path = "../../src/geppui-board-view" }
 gpui = "=0.3.0"
 gpui_platform = "=0.3.0"
 
+# The view-test kit: what needs the fonts of the system is tested here, where the platform is.
+[dev-dependencies]
+geppui = { path = "../../src/geppui", features = ["test-support"] }
+
 [profile.dev]
 debug = 0

@@ -9,7 +9,7 @@ Windows is the validated system; Linux and macOS come later.
 | Crate | What it is |
 | --- | --- |
 | `src/geppui-board` | GeppUI Board: a pure layout engine for boards of widgets (areas, arrangements, reflow, guides, transfers, edit transactions). No dependencies. |
-| `src/geppui` | GeppUI: the components (appearance and themes, metrics, motion, buttons and other controls, badge, text field, popover, dialog, scroll area, virtual list and tree, flow of parts of any height, tab strip, splitter, a row that shows its first items that fit whole, a text that holds its lines while it is shown, message bar, toast, a code editor, a text from outside in its own order, on one line or on more, and the reader of a formatted text from outside), their keymap, focus registry and automation ids, the stack of the layers above a window's content, views that keep their state as they move between an area of the window and a modal, and the announcer, which says a window's messages to assistive technology. |
+| `src/geppui` | GeppUI: the components (appearance and themes, metrics, motion, buttons and other controls, badge, text field, popover, dialog, scroll area, virtual list and tree, flow of parts of any height, tab strip, splitter, a row that shows its first items that fit whole, a text that holds its lines while it is shown, message bar, toast, a code editor, a text from outside in its own order, on one line or on more, and a formatted text from outside, read and drawn), their keymap, focus registry and automation ids, the stack of the layers above a window's content, views that keep their state as they move between an area of the window and a modal, and the announcer, which says a window's messages to assistive technology. |
 | `src/geppui-board-view` | The Board component: draws a board of widgets and runs its drag, resize, guide and transfer gestures over the layout engine. |
 | `examples/geppui-consumer` | A small program, with its own workspace and lockfile, that uses only the public API of `geppui` and `geppui-board-view`. |
 
@@ -40,7 +40,7 @@ cd examples/geppui-consumer
 cargo run --locked --target-dir ../../target
 ```
 
-It opens a window with the components and a widget board, and a second window with a virtual list, a tree and a flow. Its dependency policy is checked from its own folder with `cargo deny --locked check -W unmaintained`.
+It opens a window with the components and a widget board, and a second window with a virtual list, a tree and a flow. Its tests, `cargo test --locked --target-dir ../../target`, draw with the fonts of the system. Its dependency policy is checked from its own folder with `cargo deny --locked check -W unmaintained`.
 
 ## Changes
 

@@ -1,7 +1,7 @@
 //! What a line adds to the blocks: what it stands in, and what it begins or goes on with.
-use super::characters::mark;
+use super::characters::{MARK, mark, other_blank};
 use super::languages::{self, Said};
-use super::limits::{BLOCK_MAX, BLOCKS_MAX, CODE_LINES, DEPTH_MAX};
+use super::limits::{BLOCK_LINES, BLOCK_MAX, BLOCKS_MAX, DEPTH_MAX, looked_at, room_of};
 use super::signs::{self, Fence};
 use super::{Block, BlockKind, GoesOn, Level, Mark, inline};
 
@@ -22,6 +22,11 @@ pub(super) struct Lines {
     leaf: Option<Leaf>,
     /// There are as many blocks as a text may have, and something more came.
     pub(super) full: bool,
+    /// For a copy of the text, and none otherwise: whether each other blank than a space or a tab, of
+    /// those that are in no block of code, is in a code between backticks.
+    pub(super) blanks: Option<Vec<bool>>,
+    /// Which of them is the first of the line that is read.
+    first_blank: usize,
 }
 
 /// A quotation or a list item that a line may still belong to.
@@ -53,7 +58,11 @@ struct Leaf {
     inside: Vec<Level>,
     goes_on: Option<GoesOn>,
     text: String,
+    /// How much of the room of a block its lines take ([`room_of`]).
+    room: usize,
     lines: usize,
+    /// Which one of [`Lines::blanks`] is its first.
+    first_blank: usize,
 }
 
 impl Lines {
@@ -65,11 +74,24 @@ impl Lines {
         }
         let mut text = String::with_capacity(line.len());
         mark(line, false, &mut text);
+        if let Some(blanks) = &mut self.blanks {
+            self.first_blank = blanks.len();
+            blanks.extend(text.chars().filter(|c| other_blank(*c)).map(|_| false));
+        }
+        let code = self.marked(&text, part, blocks);
+        if let Some(blanks) = self.blanks.as_mut().filter(|_| code) {
+            blanks.truncate(self.first_blank);
+        }
+        code
+    }
+
+    /// Reads `text`, a line that has its marks.
+    fn marked(&mut self, text: &str, part: LinePart, blocks: &mut Vec<Block>) -> bool {
         if part.rest {
-            return self.rest_of_line(&text, blocks);
+            return self.rest_of_line(text, blocks);
         }
         if let Some(fence) = self.leaf.as_ref().and_then(|leaf| leaf.fence) {
-            match self.within_code(&text) {
+            match self.within_code(text) {
                 Ok(code) if !part.goes_on && fence.ends_at(code) => {
                     self.end_leaf(blocks);
                     return false;
@@ -84,13 +106,18 @@ impl Lines {
                 }
             }
         }
-        self.text(&text, part.goes_on, blocks);
+        self.text(text, part.goes_on, blocks);
         false
     }
 
     /// Ends the block that was still open.
     pub(super) fn end_leaf(&mut self, blocks: &mut Vec<Block>) {
-        let Some(leaf) = self.leaf.take() else { return };
+        let Some(mut leaf) = self.leaf.take() else {
+            return;
+        };
+        if leaf.fence.is_none() {
+            self.mark_codes(&mut leaf);
+        }
         let (text, spans) = match leaf.kind {
             BlockKind::Paragraph | BlockKind::Heading(_) => inline::read(&leaf.text),
             _ => (leaf.text, Vec::new()),
@@ -102,6 +129,42 @@ impl Lines {
             text: text.into(),
             spans,
         });
+    }
+
+    /// In a code between backticks another blank than a space or a tab is a mark, as it is in a block of
+    /// code. No sign is read as another one for that. All such blanks of a line are in its text.
+    fn mark_codes(&mut self, leaf: &mut Leaf) {
+        looked_at(leaf.text.len());
+        if !leaf.text.contains(other_blank) {
+            return;
+        }
+        // A row of a table stands by itself, and so do its backticks.
+        let rows = match leaf.kind {
+            BlockKind::Table => leaf.text.split('\n').collect(),
+            _ => vec![&*leaf.text],
+        };
+        let mut codes = Vec::new();
+        let mut begins = 0;
+        for row in rows {
+            let own = inline::codes(row).into_iter();
+            codes.extend(own.map(|code| begins + code.start..begins + code.end));
+            begins += row.len() + 1;
+        }
+        let blanks = self.blanks.as_mut();
+        let blanks = blanks.and_then(|blanks| blanks.get_mut(leaf.first_blank..));
+        let mut blanks = blanks.into_iter().flatten();
+        let marked = leaf.text.char_indices().map(|(at, c)| {
+            if !other_blank(c) {
+                return c;
+            }
+            let next = codes.partition_point(|code| code.end <= at);
+            let in_code = codes.get(next).is_some_and(|code| code.start <= at);
+            if let Some(blank) = blanks.next() {
+                *blank = in_code;
+            }
+            if in_code { MARK } else { c }
+        });
+        leaf.text = marked.collect();
     }
 
     /// Adds the rest of a line that was too long for one block. No sign is looked for in it.
@@ -316,7 +379,9 @@ impl Lines {
             inside,
             goes_on: None,
             text: String::new(),
+            room: 0,
             lines: 0,
+            first_blank: self.first_blank,
         });
     }
 
@@ -328,12 +393,13 @@ impl Lines {
     /// Adds a line to the block that is open, or to another one that goes on with it.
     fn add(&mut self, line: &str, blocks: &mut Vec<Block>) {
         let Some(leaf) = &mut self.leaf else { return };
-        let long = leaf.text.len() + line.len() >= BLOCK_MAX;
-        if leaf.lines > 0 && (long || (leaf.fence.is_some() && leaf.lines >= CODE_LINES)) {
+        let full = leaf.room + line.chars().map(room_of).sum::<usize>() >= BLOCK_MAX;
+        if leaf.lines > 0 && (full || leaf.lines >= BLOCK_LINES) {
             return self.go_on(GoesOn::NextLine, line, blocks);
         }
         if leaf.lines > 0 {
             leaf.text.push('\n');
+            leaf.room += 1;
         }
         leaf.lines += 1;
         push(line, leaf);
@@ -358,7 +424,9 @@ impl Lines {
             inside,
             goes_on: Some(how),
             text: String::new(),
+            room: 0,
             lines: 1,
+            first_blank: self.first_blank,
         };
         push(line, &mut leaf);
         self.leaf = Some(leaf);
@@ -367,6 +435,7 @@ impl Lines {
 
 /// Adds `line` to the text of `leaf`. In code a joiner is a mark too.
 fn push(line: &str, leaf: &mut Leaf) {
+    leaf.room += line.chars().map(room_of).sum::<usize>();
     match leaf.fence {
         Some(_) => mark(line, true, &mut leaf.text),
         None => leaf.text.push_str(line),

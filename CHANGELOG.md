@@ -2,6 +2,18 @@
 
 One entry per delivered version. The workspace version in `Cargo.toml` equals the first heading below.
 
+## 0.1.18
+
+- **A new component, `RichText`:** draws the blocks of a formatted text, as parts of a `flow` or, when they are few, in a column (`rich_text`). The program gives it the blocks that changed (`RichText::set_from`, with what `Reader::read` said); a text that grows lays out its end alone. `RichText::focused` says which part has the keyboard, for `Flow::holds`, and `RichText::part_of` says it for an id that the program has: a control that a person scrolls out of view keeps the keyboard. Tab goes to the next control that is built, or out of the text.
+- Headings have three sizes, near the text's own. A quotation has a line for each level, and an item its mark. What a link leads to is a fainter text and not in the colour of something that can be pressed. The fainter text keeps a contrast of 4.5 on every surface of the built-in themes.
+- **Code** does not wrap: its blocks scroll to the side together, with the wheel, the bar or the arrow keys, and a sign in a margin of its own says where a line goes on past an edge, or in the next line because it is too long for one block. Its words stand in the order in which they are copied, also beside a word that is written from the right, and so do those of a code between backticks. It has the name of its language and a control that copies all of it. Of more than 24 lines the first 24 show, with a control for the rest that says how many there are. It has one colour for now. A table is drawn the same way, without the controls.
+- **The reader shows more of what a text could hide:** in code, in a block or between backticks, every blank but the space and the tab is a mark, since a shell does not part words by it, and the words around it keep theirs; a link with no text, or with a line break or several blanks in it, shows its signs; one whose text is its address looks like an address only with a scheme (`://`); two blanks of a script of the past are marks (U+13441, U+13442); and a number of more than four digits (`limits::NUMBER_MAX`) begins no list.
+- A copy has the code as it is at the press. Code that still comes does not say so: that is for the program.
+- A text that is not shown to its end says so in a line below it (`RichText::set_cut`).
+- **`Labels` has a new field, `rich_text`,** for the texts beside a formatted text: a program that gives all labels by name has to give these too.
+- **A block of the reader ends sooner** where it takes more to lay out: after 1,024 letters of a script that is written from the right, after 512 of any other but Latin, Greek and Cyrillic, such as Han, and after 64 lines. So a program can draw any block whole at once, and a long paragraph comes as more than one block. `Block::goes_on` says that a block is the rest of the one before it, and whether in the same line or in the next: leave no space above it. `RichText` leaves none, and what `code_to_copy` and `text_to_copy` give is joined. `limits::CODE_LINES` is now `BLOCK_LINES`. A line without spaces is cut after a sign that parts a sentence where it has one.
+- The example program has tests that draw with the letters of the system. For them alone it takes the test kit of the framework, which no program that is built has in it.
+
 ## 0.1.17
 
 - **A new module, `rich_text`:** reads a formatted text into a list of blocks: paragraphs, headings, lists, quotations, code, tables and rules, with emphasis, strong, code and links inside a line. Nothing draws them yet; a component that does comes next.

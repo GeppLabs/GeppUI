@@ -73,7 +73,11 @@ fn a_link_is_its_text_and_its_whole_address() {
             "[https://a.example](https://a.example/)",
             "a{https://a.example/}",
         ),
-        ("[](a) ![ ](b)", "a{a} a{b}"),
+        // A text with nothing or with room in it does not hide that an address follows.
+        ("[](a) ![ ](b)", "[](a{a}) ![ ](a{b})"),
+        ("[a\nb](c)", "[a\nb](a{c})"),
+        ("[a  b](c) [a \u{a0}b](c)", "[a  b](a{c}) [a \u{a0}b](a{c})"),
+        ("[a\tb](c) [ a b ](c)", "[a\tb](a{c})  a b  (a{c})"),
         (
             "<https://a.example/b> <mailto:a@b.example>",
             "a{https://a.example/b} <mailto:a@b.example>",
@@ -83,7 +87,9 @@ fn a_link_is_its_text_and_its_whole_address() {
             "[a](https://ex\u{430}mple.example/\u{1f600})",
             "a (a{https://ex%D0%B0mple.example/%F0%9F%98%80})",
         ),
-        ("[ex\u{430}](ex\u{430}) b", "a{ex%D0%B0} b"),
+        ("[ex\u{430}](ex\u{430}) b", "ex%D0%B0 b"),
+        // Words that lead to themselves are not to look like what the program says.
+        ("[The](The) [text](text) [goes](goes)", "The text goes"),
         ("[a](b(c(d(e(f)))))", "a (a{b(c(d(e(f))))})"),
         ("[a [b](c) d](e)", "[a b (a{c}) d](e)"),
         ("[*a](b)*", "*a (a{b})*"),

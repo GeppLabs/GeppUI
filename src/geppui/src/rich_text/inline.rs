@@ -17,20 +17,16 @@ pub(super) fn read(text: &str) -> (String, Vec<Span>) {
     if !text.contains(['\\', '`', '*', '_', '[', '<']) {
         return (text.to_owned(), Vec::new());
     }
-    let mut line = Inline {
-        text,
-        turned: text.contains(turns),
-        ticks: Ticks::of(text),
-        shown: String::with_capacity(text.len()),
-        changes: Vec::new(),
-        dropped: Vec::new(),
-        looks: 0,
-        in_address: false,
-        signs: VecDeque::new(),
-        brackets: VecDeque::new(),
-    };
-    line.pass();
-    line.finish()
+    Inline::pass(text).finish()
+}
+
+/// Where in `text` the codes between backticks are, in their order.
+pub(super) fn codes(text: &str) -> Vec<Range<usize>> {
+    looked_at(text.len());
+    if !text.contains('`') {
+        return Vec::new();
+    }
+    Inline::pass(text).codes
 }
 
 /// A look that a part of the text has.
@@ -87,6 +83,8 @@ struct Inline<'a> {
     turned: bool,
     ticks: Ticks,
     shown: String,
+    /// The codes, in the text.
+    codes: Vec<Range<usize>>,
     changes: Vec<Change>,
     /// The signs in `shown` that did something.
     dropped: Vec<Range<usize>>,
@@ -97,8 +95,26 @@ struct Inline<'a> {
     brackets: VecDeque<Bracket>,
 }
 
-impl Inline<'_> {
-    fn pass(&mut self) {
+impl<'a> Inline<'a> {
+    fn pass(text: &'a str) -> Self {
+        let mut line = Self {
+            text,
+            turned: text.contains(turns),
+            ticks: Ticks::of(text),
+            shown: String::with_capacity(text.len()),
+            codes: Vec::new(),
+            changes: Vec::new(),
+            dropped: Vec::new(),
+            looks: 0,
+            in_address: false,
+            signs: VecDeque::new(),
+            brackets: VecDeque::new(),
+        };
+        line.read();
+        line
+    }
+
+    fn read(&mut self) {
         let text = self.text;
         let mut at = 0;
         while at < text.len() {
@@ -179,6 +195,7 @@ impl Inline<'_> {
         let Some(end) = end else {
             return self.push(&self.text[at..from]);
         };
+        self.codes.push(from..end);
         let code = &self.text[from..end];
         // One space at each side is for code that begins or ends with a backtick.
         let inner = code.strip_prefix(' ').and_then(|c| c.strip_suffix(' '));
@@ -307,13 +324,15 @@ impl Inline<'_> {
         // No link is in another one, so the brackets that still wait are text.
         self.brackets.clear();
         self.end_signs_from(open.at);
-        if !same && (open.in_word || text.contains("://")) {
+        // Of a text without a word, or with room in it, a person may not see that an address follows.
+        let is_apart = text.trim().is_empty() || has_room(&text);
+        if !same && (open.in_word || text.contains("://") || is_apart) {
             // The text of the link looks like an address and is not the one it leads to, or would be
             // the end of one: its signs are shown too.
             self.undo(&open);
             self.push(&self.text[open.from..=at]);
             self.address(&address, After::Brackets, end);
-        } else if same || text.trim().is_empty() {
+        } else if same {
             self.undo(&open);
             self.address(&address, After::Nothing, end);
         } else {
@@ -379,7 +398,10 @@ impl Inline<'_> {
         }
         let start = self.shown.len();
         self.push(address);
-        self.look(Part::Address, start..self.shown.len());
+        // Without a scheme it reads as words, and the look would be that of what the program says.
+        if after != After::Nothing || address.contains("://") {
+            self.look(Part::Address, start..self.shown.len());
+        }
         if after != After::Nothing {
             self.shown.push(')');
             self.in_address = false;
@@ -478,4 +500,13 @@ impl Ticks {
         }
         (1, None)
     }
+}
+
+/// Whether `text` has a line break in it, or more room between two words than one blank.
+fn has_room(text: &str) -> bool {
+    let mut blanks = 0;
+    text.chars().any(|c| {
+        blanks = if c.is_whitespace() { blanks + 1 } else { 0 };
+        blanks > 1 || matches!(c, '\n' | '\t')
+    })
 }
