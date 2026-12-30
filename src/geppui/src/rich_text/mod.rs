@@ -31,7 +31,7 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use limits::{BLOCK_MAX, TEXT_MAX, looked_at, room_of};
+use limits::{BLOCK_MAX, Room, TEXT_MAX, looked_at};
 use lines::{LinePart, Lines};
 
 mod address;
@@ -39,6 +39,8 @@ mod block;
 mod characters;
 mod code;
 mod code_lines;
+mod code_row;
+mod colors;
 mod inline;
 mod labels;
 mod languages;
@@ -54,6 +56,8 @@ mod tests;
 #[cfg(test)]
 mod tests_code;
 #[cfg(test)]
+mod tests_colors;
+#[cfg(test)]
 mod tests_hostile;
 #[cfg(test)]
 mod tests_inline;
@@ -66,7 +70,11 @@ mod tests_parts;
 #[cfg(test)]
 mod tests_pieces;
 #[cfg(test)]
+mod tests_row;
+#[cfg(test)]
 mod tests_shown;
+#[cfg(test)]
+mod tests_tab;
 
 pub use labels::RichTextLabels;
 pub use shown::{RichText, WholeText, rich_text};
@@ -177,6 +185,21 @@ impl Reader {
     /// A reader of an empty text.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A reader of an empty text all of which will be code, in the `language` that a word after a fence
+    /// would say; one that is not known here is none. Nothing in the text ends the code, as a longer fence
+    /// would end one that a program put around it. A copy of the text is [`code_to_copy`] of its first
+    /// block.
+    pub fn code(language: &str) -> Self {
+        let language = match languages::said(language) {
+            languages::Said::Language(name) => Some(name),
+            _ => None,
+        };
+        Self {
+            lines: Lines::code(language),
+            ..Self::default()
+        }
     }
 
     /// Takes `piece`, the next one of the text. It is only stored: [`Reader::read`] reads it.
@@ -322,11 +345,10 @@ impl Rest {
     fn next(&mut self) -> Option<(&str, LinePart)> {
         let (from, rest) = (self.at, self.within);
         let text = &self.text[from..];
-        let mut room = BLOCK_MAX;
+        let mut room = Room::default();
         let end = text.char_indices().find(|(_, letter)| {
-            let left = room.checked_sub(room_of(*letter));
-            room = left.unwrap_or_default();
-            *letter == '\n' || left.is_none()
+            room.add(characters::largest(*letter));
+            *letter == '\n' || room.taken() > BLOCK_MAX
         });
         looked_at(end.map_or(text.len(), |(end, _)| end));
         if let Some((end, '\n')) = end {

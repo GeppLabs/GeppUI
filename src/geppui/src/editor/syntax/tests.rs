@@ -438,6 +438,38 @@ fn powershell_tokens() {
     check(&l[5], &[("\"@", K::String)]);
 }
 
+/// Within a word a `#` is a letter, and what follows it runs.
+#[test]
+fn a_powershell_comment_begins_between_words_alone() {
+    let read = |line: &str| lex(Language::PowerShell, &[line]).remove(0);
+    for begins in [
+        "# rm", "\t# rm", "a # rm", "a;# rm", "(# rm", ")# rm", "{# rm", "}# rm", "|# rm", "&# rm",
+        ",# rm",
+    ] {
+        assert!(has(&read(begins), "# rm", K::Comment), "{begins}");
+    }
+    for word in [
+        "a#; rm",
+        "./a#b rm",
+        "a-b#; rm",
+        "\u{e9}# rm",
+        "./a` #; rm",
+        "./a`;# rm",
+        "`\t# rm",
+    ] {
+        let read = read(word);
+        assert!(
+            read.iter().all(|(_, kind)| *kind != K::Comment),
+            "{word}: {read:?}"
+        );
+    }
+    // A variable ends where its string does.
+    check(
+        &read("\"${a\"}"),
+        &[("${a", K::Variable), ("\"", K::String), ("}", K::Operator)],
+    );
+}
+
 #[test]
 fn yaml_tokens() {
     let l = lex(

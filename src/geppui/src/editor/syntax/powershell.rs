@@ -1,7 +1,7 @@
 //! PowerShell: `#` and `<# #>` comments, single- and double-quoted strings across lines
 //! (with backtick escapes and variables inside double quotes), here-strings, variables,
 //! keywords, cmdlet names (`Verb-Noun`), comparison operators, parameters, type literals and
-//! numbers. Keywords and operators ignore case.
+//! numbers. Keywords and operators ignore case. A `#` within a word begins no comment.
 //!
 //! State: `mode` (code, block comment, double-quoted, single-quoted, here-strings).
 use super::lexer::{Lexer, is_ident_start};
@@ -144,7 +144,7 @@ pub(super) fn line(lx: &mut Lexer, mut st: LineState) -> LineState {
             }
             _ => {
                 lx.skip_spaces();
-                if lx.eof() {
+                if lx.done() {
                     return st;
                 }
                 token(lx, &mut st);
@@ -170,7 +170,7 @@ fn double_text(lx: &mut Lexer, end: usize) {
             }
             b'$' if is_ident_start(lx.peek_at(1)) || matches!(lx.peek_at(1), b'{' | b'(') => {
                 lx.push(seg, lx.i, K::String);
-                variable(lx);
+                variable(lx, end);
                 seg = lx.i;
             }
             _ => lx.skip_char(),
@@ -228,13 +228,13 @@ fn single(lx: &mut Lexer, start: usize) -> bool {
     false
 }
 
-/// `$name`, `$env:Path`, `${any name}`, `$_`, `$true` (a constant) at `lx.i`.
-fn variable(lx: &mut Lexer) {
+/// `$name`, `$env:Path`, `${any name}`, `$_`, `$true` (a constant) at `lx.i`, in a text up to `limit`.
+fn variable(lx: &mut Lexer, limit: usize) {
     let start = lx.i;
     let next = lx.peek_at(1);
     if next == b'{' {
-        let end = lx.find(start, "}").map_or(lx.len(), |at| at + 1);
-        lx.emit(end, K::Variable);
+        let end = lx.find(start, "}").map_or(limit, |at| at + 1);
+        lx.emit(end.min(limit), K::Variable);
         return;
     }
     if next == b'(' {
@@ -258,6 +258,14 @@ fn variable(lx: &mut Lexer) {
     lx.emit(end.max(start + 1), kind);
 }
 
+/// Whether a `#` at `at` begins a comment. Within a word it is a letter: what a person takes for a
+/// comment would run. A blank or a sign after a backtick is a letter of a word too.
+fn begins_comment(lx: &Lexer, at: usize) -> bool {
+    let mut before = lx.s[..at].chars().rev();
+    let ends_a_word = |c: char| c.is_whitespace() || ";(){}|&,".contains(c);
+    before.next().is_none_or(ends_a_word) && before.next() != Some('`')
+}
+
 fn token(lx: &mut Lexer, st: &mut LineState) {
     let start = lx.i;
     let c = lx.peek();
@@ -270,8 +278,10 @@ fn token(lx: &mut Lexer, st: &mut LineState) {
                 st.mode = BLOCK;
             }
         },
-        b'#' => lx.rest(K::Comment),
-        b'@' if matches!(next, b'"' | b'\'') && lx.s[start + 2..].trim().is_empty() => {
+        b'#' if begins_comment(lx, start) => lx.rest(K::Comment),
+        b'#' => lx.i += 1,
+        // Trimmed at one end alone: at the other the blanks would be looked through for each of these.
+        b'@' if matches!(next, b'"' | b'\'') && lx.after_blanks(start + 2).is_empty() => {
             lx.rest(K::String);
             st.mode = if next == b'"' {
                 HERE_DOUBLE
@@ -291,7 +301,7 @@ fn token(lx: &mut Lexer, st: &mut LineState) {
                 st.mode = SINGLE;
             }
         }
-        b'$' => variable(lx),
+        b'$' => variable(lx, lx.len()),
         b'-' if next.is_ascii_alphabetic() => {
             let end = lx.word_end(start + 1, b"");
             let word = &lx.s[start + 1..end];

@@ -2,6 +2,7 @@
 //! before any sign in it is looked at.
 use super::limits::looked_at;
 use super::over::OVER;
+pub(super) use crate::editor::words::other_blank;
 
 /// What stands for a character that is not shown.
 pub(super) const MARK: char = char::REPLACEMENT_CHARACTER;
@@ -82,6 +83,14 @@ fn joining(letter: char) -> bool {
     )
 }
 
+/// What of `c` and of a mark takes more room, if [`mark`] may put one in its place: that can depend on what
+/// stands beside it.
+pub(super) fn largest(c: char) -> char {
+    let is_itself = matches!(c, '\t' | '\n' | ' '..='~');
+    let may_go = |c| unseen(c) || joiner(c) || over(c) || other_blank(c);
+    if !is_itself && may_go(c) { MARK } else { c }
+}
+
 /// What a joiner has to stand after, and which came since then.
 #[derive(Clone, Copy, Default)]
 struct Joining {
@@ -119,11 +128,6 @@ impl Joining {
 /// Whether `c` joins, or says how a letter looks.
 pub(super) fn joiner(c: char) -> bool {
     matches!(c, '\u{200c}' | '\u{200d}' | '\u{fe00}'..='\u{fe0f}')
-}
-
-/// Whether `c` is another blank than a space or a tab. No shell parts words by one.
-pub(super) fn other_blank(c: char) -> bool {
-    c.is_whitespace() && !matches!(c, ' ' | '\t' | '\n')
 }
 
 /// Whether what comes after `c` in a line may come to stand after the letter before it: `c` is a space,

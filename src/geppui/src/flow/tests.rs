@@ -6,8 +6,8 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Context, Div, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
-    Modifiers, ParentElement, Pixels, Render, Role, ScrollDelta, ScrollEvent, Stateful, Styled,
-    TestAppContext, Window, div, point, prelude::FluentBuilder, px, relative,
+    Modifiers, ParentElement, Pixels, Point, Render, Role, ScrollDelta, ScrollEvent, Stateful,
+    Styled, TestAppContext, Window, div, point, prelude::FluentBuilder, px, relative,
 };
 
 use super::{FlowPart, FlowParts, FlowState, GroupKey, PartKey, TabWay, flow};
@@ -42,6 +42,8 @@ pub(super) struct Parts {
     pub asked_keys: Cell<usize>,
     /// The parts among which a stop of Tab was looked for, since the last look.
     pub looked: RefCell<Vec<Range<usize>>>,
+    /// The buttons that were pressed.
+    pub clicked: Rc<RefCell<Vec<String>>>,
 }
 
 impl Parts {
@@ -61,6 +63,7 @@ impl Parts {
             heights: Cell::default(),
             asked_keys: Cell::default(),
             looked: RefCell::default(),
+            clicked: Rc::default(),
         })
     }
     /// The parts change, and the next frame hears it.
@@ -130,9 +133,11 @@ impl FlowParts for Parts {
         }
         let acts = self.acts.borrow().contains(&key);
         let act = |which: &str| {
-            button(format!("{which}-{key}"))
+            let (id, clicked) = (format!("{which}-{key}"), self.clicked.clone());
+            button(id.clone())
                 .label(format!("Go {which} {key}"))
                 .height(10.0, 5.0)
+                .on_click(move |_, _, _| clicked.borrow_mut().push(id.clone()))
         };
         let content = div()
             .automation_id(format!("part-{key}"))
@@ -196,6 +201,8 @@ pub(super) struct Page {
     pub stays_at_end: bool,
     /// The same of the start.
     pub stays_at_start: bool,
+    /// The flow stays at its end by itself, of which the program says this.
+    pub news: Option<u64>,
     /// The bar has its room whatever the parts need.
     pub keeps_bar: bool,
     /// The program tells of other parts in every draw.
@@ -215,6 +222,7 @@ impl Page {
             overscan: 0.0,
             stays_at_end: false,
             stays_at_start: false,
+            news: None,
             keeps_bar: false,
             edits: false,
             focus,
@@ -240,7 +248,8 @@ impl Render for Page {
             .when(!self.keeps_bar, |items| items.auto_gutter())
             .keyboard(&self.focus, Role::ScrollView, "Items")
             .holds(held)
-            .overscan(self.overscan);
+            .overscan(self.overscan)
+            .when_some(self.news, |items, news| items.follows_end(news));
         let place = match self.width {
             share @ ..=1.0 => div().w(relative(share)),
             width => div().w(px(width)),
@@ -276,6 +285,10 @@ pub(super) fn page(cx: &mut TestAppContext, parts: &Rc<Parts>) -> ViewTest<Page>
 
 pub(super) fn wheel(view: &mut ViewTest<Page>, dy: f32) {
     let at = view.bounds("items").center();
+    wheel_at(view, at, dy);
+}
+
+pub(super) fn wheel_at(view: &mut ViewTest<Page>, at: Point<Pixels>, dy: f32) {
     view.cx().simulate_event(ScrollEvent {
         position: at,
         delta: ScrollDelta::Pixels(point(px(0.0), px(dy))),

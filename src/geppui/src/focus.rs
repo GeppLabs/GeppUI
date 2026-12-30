@@ -79,8 +79,13 @@ impl ControlFocus {
         self
     }
 
+    /// The handle that the program gave.
+    pub(crate) fn handle(&self) -> &FocusHandle {
+        &self.handle
+    }
+
     /// The handle, as the control tracks it.
-    fn tracked(self) -> FocusHandle {
+    pub(crate) fn tracked(self) -> FocusHandle {
         self.handle.tab_stop(self.tab_stop)
     }
 }

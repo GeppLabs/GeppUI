@@ -40,18 +40,23 @@ fn a_line_that_goes_on_in_another_block_says_so_in_both() {
     assert_eq!(signs([true, false], [false, true], 0, 1), [true; 2]);
 }
 
+/// A line of a text without colours, as it is drawn.
+fn text(line: &str) -> String {
+    drawn(line, &[]).0
+}
+
 #[test]
 fn a_tab_goes_to_the_next_column_of_four() {
-    assert_eq!(drawn("\ta\tbcd\te"), "    a   bcd e");
-    assert_eq!(drawn("abcd\te"), "abcd    e");
-    assert_eq!(drawn("\u{4e00}\te"), "\u{4e00}  e");
+    assert_eq!(text("\ta\tbcd\te"), "    a   bcd e");
+    assert_eq!(text("abcd\te"), "abcd    e");
+    assert_eq!(text("\u{4e00}\te"), "\u{4e00}  e");
 }
 
 /// The words of a line stand in the order in which they are copied. Without the marks a number after a word
 /// from the right would be drawn before it.
 #[test]
 fn a_word_from_the_right_leaves_what_is_beside_it_in_its_place() {
-    let marked = |line: &str| drawn(line).replace('\u{200e}', "|");
+    let marked = |line: &str| text(line).replace('\u{200e}', "|");
     assert_eq!(marked("cp \u{5d0}\u{5d1} 1"), "cp |\u{5d0}\u{5d1}| 1");
     // Two words, with the space between them.
     assert_eq!(marked("\u{5d0} \u{5d1}"), "|\u{5d0}| |\u{5d1}");
@@ -133,6 +138,11 @@ fn the_words_of_a_code_in_a_line_stand_in_the_order_of_the_copy(cx: &mut TestApp
         ("# `\u{5d0}` 1", "__\u{5d0}_ 1"),
         ("\u{5d0} 1", "\u{5d0} 1"),
         ("Run `cp a 1`", "Run cp a 1"),
+        // In a link that shows its signs too. Its address begins a line there.
+        (
+            "[`cp \u{5d0} 1` https://a.example](https://b.example)",
+            "[`_cp _\u{5d0}_ 1_` https://a.example]\n(https://b.example)",
+        ),
     ] {
         let laid = laid.replace('_', "\u{200e}");
         let block = &read(text)[0];
@@ -145,13 +155,19 @@ fn the_words_of_a_code_in_a_line_stand_in_the_order_of_the_copy(cx: &mut TestApp
             block.spans.iter().map(part).collect::<Vec<_>>()
         };
         assert_eq!(parts(&drawn), parts(block));
-        for span in drawn.spans.iter().filter(|_| laid.contains('\u{200e}')) {
+        let codes = drawn.spans.iter().filter(|span| span.look.code);
+        for span in codes.filter(|_| laid.contains('\u{200e}')) {
             let code = &drawn.text[span.range.clone()];
             assert!(code.starts_with('\u{200e}') && code.ends_with('\u{200e}'));
         }
         LAID.take();
         let mut view = ViewTest::open(&mut cx, (400.0, 600.0), |_, _| Page::new(false, text));
-        assert!(LAID.take().contains(&laid), "{text:?}");
+        let own = LAID.take();
+        let mut lines = laid.split('\n');
+        assert!(
+            lines.all(|line| own.iter().any(|own| own == line)),
+            "{text:?}"
+        );
         // What is said of it has none of the marks.
         let name = shown(&mut view, "page-0").name.unwrap_or_default();
         assert_eq!(*name, *block.text);

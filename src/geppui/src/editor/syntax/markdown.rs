@@ -135,7 +135,7 @@ pub(super) fn line(lx: &mut Lexer, st: LineState) -> LineState {
 }
 
 fn inline(lx: &mut Lexer, mut st: LineState) -> LineState {
-    while !lx.eof() {
+    while !lx.done() {
         let start = lx.i;
         let c = lx.peek();
         let next = lx.peek_at(1);
@@ -193,10 +193,9 @@ fn inline(lx: &mut Lexer, mut st: LineState) -> LineState {
             }
             _ => {
                 let skip = lx.s[start..].chars().next().map_or(1, char::len_utf8);
-                let rest = &lx.s[start + skip..];
-                lx.i = rest
-                    .find(['\\', '`', '*', '_', '!', '[', '<', '&'])
-                    .map_or(lx.len(), |at| start + skip + at);
+                let signs = ['\\', '`', '*', '_', '!', '[', '<', '&'];
+                let next = lx.find_any(start + skip, &signs);
+                lx.i = next.unwrap_or(lx.len());
             }
         }
     }
@@ -232,6 +231,7 @@ fn emphasis(lx: &mut Lexer) {
             }
             j += 1;
         }
+        lx.walk(j - start);
     }
     lx.i = start + n;
 }
@@ -245,7 +245,7 @@ fn link(lx: &mut Lexer, start: usize, open: usize) -> bool {
     let end = match lx.at(close + 1) {
         b'(' => lx.find(close + 2, ")").map(|at| at + 1),
         b'[' => lx.find(close + 2, "]").map(|at| at + 1),
-        b':' if start == lx.next_non_space(0).0 => {
+        b':' if lx.prev_non_space(start) == 0 => {
             lx.emit(close + 2, K::Link);
             lx.rest(K::String);
             return true;

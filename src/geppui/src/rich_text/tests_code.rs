@@ -1,25 +1,28 @@
 //! What a person does in a text that is shown: opens and copies code, and scrolls it to the side.
 use std::cell::RefCell;
+use std::ops::Range;
 use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, AppContext, Context, Entity, InteractiveElement, IntoElement, KeyDownEvent,
-    ParentElement, Render, ScrollDelta, ScrollEvent, StyleRefinement, Styled, TestAppContext,
-    Window, div, point, px, size,
+    AnyElement, App, AppContext, Context, Entity, FocusHandle, InteractiveElement, IntoElement,
+    KeyDownEvent, ParentElement, Render, ScrollDelta, ScrollEvent, StyleRefinement, Styled,
+    TestAppContext, Window, div, point, px, size,
 };
 
 use super::limits::LOOKED_AT;
+use super::parts::keeps_lines;
 use super::sideways::Sideways;
 use super::tests_parts::{code, read};
 use super::{Reader, RichText};
 use crate::automation::Shown;
 use crate::scrollbar::ScrollTarget;
 use crate::testing::{ViewTest, counted};
-use crate::{FlowPart, FlowParts, FlowState, PartKey, button, flow, layers, rich_text};
+use crate::{FlowPart, FlowParts, FlowState, PartKey, TabWay, button, flow, layers, rich_text};
 
-/// One text as the parts of a flow, with those of which it was asked for a key and for a height.
-struct One(RichText, Asked);
+/// One text as the parts of a flow, with those of which it was asked for a key and for a height, and
+/// whether it says where Tab stops.
+struct One(RichText, Asked, bool);
 
 type Asked = Rc<[RefCell<Vec<usize>>; 2]>;
 
@@ -41,14 +44,28 @@ impl FlowParts for One {
     fn revision(&self) -> u64 {
         self.0.revision()
     }
+    fn stop(&self, among: Range<usize>, way: TabWay) -> Option<usize> {
+        self.0.stop(among, way).filter(|_| self.2)
+    }
+    fn focus(
+        &self,
+        index: usize,
+        way: TabWay,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<FocusHandle> {
+        self.0.focus(index, way, window, cx)
+    }
 }
 
 /// A view with a text that grows.
 pub(super) struct Page {
     pub text: RichText,
     reader: Reader,
-    state: FlowState,
+    pub state: FlowState,
     is_flow: bool,
+    /// Whether the flow knows the controls of what is not built.
+    pub tells: bool,
     asked: Asked,
     /// How many times it was drawn.
     drawn: usize,
@@ -61,6 +78,7 @@ impl Page {
             reader: Reader::new(),
             state: FlowState::new(),
             is_flow,
+            tells: false,
             asked: Rc::default(),
             drawn: 0,
         };
@@ -86,7 +104,7 @@ impl Render for Page {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.drawn += 1;
         let text = if self.is_flow {
-            let parts = Rc::new(One(self.text.clone(), self.asked.clone()));
+            let parts = Rc::new(One(self.text.clone(), self.asked.clone(), self.tells));
             let held = self.text.focused(window, cx);
             let text = flow("flow", &self.state, parts).holds(held);
             div().flex_1().min_h_0().child(text)
@@ -119,7 +137,7 @@ pub(super) fn open(cx: &mut TestAppContext, text: &str) -> ViewTest<Page> {
 }
 
 /// The same in a flow.
-fn open_flow(cx: &mut TestAppContext, text: &str) -> ViewTest<Page> {
+pub(super) fn open_flow(cx: &mut TestAppContext, text: &str) -> ViewTest<Page> {
     let text = text.to_owned();
     ViewTest::open(&mut counted(cx), (400.0, 600.0), move |_, _| {
         Page::new(true, &text)
@@ -131,7 +149,7 @@ pub(super) fn shown(view: &mut ViewTest<Page>, id: &str) -> Shown {
     found.unwrap_or_else(|| panic!("nothing has the id {id}"))
 }
 
-fn name(view: &mut ViewTest<Page>, id: &str) -> String {
+pub(super) fn name(view: &mut ViewTest<Page>, id: &str) -> String {
     shown(view, id).name.unwrap_or_default().to_string()
 }
 
@@ -377,7 +395,7 @@ fn a_code_goes_as_far_as_its_longest_line() {
 }
 
 /// So many paragraphs, each with its number.
-fn paragraphs(count: usize) -> String {
+pub(super) fn paragraphs(count: usize) -> String {
     (0..count).map(|at| format!("paragraph {at}\n\n")).collect()
 }
 
@@ -404,12 +422,13 @@ fn a_long_text_costs_what_is_in_view_of_it(cx: &mut TestAppContext) {
 #[test]
 fn a_piece_costs_the_end_of_the_text_alone() {
     let (text, mut reader) = (RichText::new("text"), Reader::new());
-    // The bytes that are gone through besides those of the blocks that changed, and the revision.
+    // The bytes that are gone through besides those of the codes that changed, and the revision.
     let mut push = |piece: &str| {
         reader.push(piece);
         let first = reader.read();
         let blocks = reader.blocks()[first..].to_vec();
-        let given = blocks.iter().map(|block| block.text.len()).sum::<usize>();
+        let codes = blocks.iter().filter(|block| keeps_lines(block));
+        let given = codes.map(|block| block.text.len()).sum::<usize>();
         LOOKED_AT.set(0);
         text.set_from(first, blocks);
         (LOOKED_AT.get() - given, text.revision())
@@ -423,8 +442,10 @@ fn a_piece_costs_the_end_of_the_text_alone() {
     let (more, open) = push("r");
     assert_eq!((more, open > revision), (0, true));
     assert_eq!([push("d"), push("")], [(0, open); 2]);
-    // Another line is another height.
-    assert!(push("\nw").1 > open);
+    // Another line is another height, which a flow sees when it draws the end.
+    assert_eq!(push("\nw").1, open);
+    // What comes after the code ends that.
+    assert!(push("\n```\n\na").1 > open);
 }
 
 #[gpui::test]
@@ -455,8 +476,9 @@ fn a_letter_more_asks_for_the_parts_in_view_alone(cx: &mut TestAppContext) {
         [asked("o"), asked("")],
         [[vec![315, 300], vec![]], [vec![315, 300], vec![]]]
     );
-    // Another line is another height of its block: each part is asked for its key.
-    assert!(asked("\nw")[0].len() > 300);
+    // So it is with another line. A paragraph after the code is another part: each is asked for its key.
+    assert_eq!(asked("\nw"), [vec![315, 300], vec![]]);
+    assert!(asked("\n```\n\na")[0].len() > 300);
 }
 
 #[test]
@@ -571,6 +593,33 @@ fn a_change_of_the_parts_has_a_number_of_its_own(cx: &mut TestAppContext) {
     assert!(note(&mut view));
     view.update(|page, _, cx| page.push(" longer", cx));
     assert!(!note(&mut view));
+}
+
+/// What a flow goes by to look for the heights again.
+#[test]
+fn a_code_that_is_higher_has_another_number() {
+    let text = RichText::new("text");
+    let number = |source: String| {
+        text.set_from(0, read(&source));
+        text.revision()
+    };
+    // At the end it gets longer as a paragraph does, until it has the control that shows the rest.
+    let short = number(code(3));
+    assert_eq!(number(code(24)), short);
+    let folded = number(code(25));
+    assert!(folded > short);
+    assert_eq!(number(code(40)), folded);
+    // What is below one moves with it.
+    let before = number(code(3) + "\nbelow");
+    assert!(number(code(4) + "\nbelow") > before);
+}
+
+/// Nothing above it says what it is, or copies it.
+#[gpui::test]
+fn a_table_begins_with_its_first_row(cx: &mut TestAppContext) {
+    let mut view = open(cx, "| a |\n|---|\n");
+    let above = view.bounds("before").bottom();
+    assert_eq!(view.bounds("page-lines-0").top(), above);
 }
 
 #[gpui::test]

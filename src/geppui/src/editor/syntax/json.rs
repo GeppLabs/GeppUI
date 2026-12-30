@@ -21,7 +21,7 @@ pub(super) fn line(lx: &mut Lexer, mut st: LineState) -> LineState {
             }
         }
         lx.skip_spaces();
-        if lx.eof() {
+        if lx.done() {
             return st;
         }
         let start = lx.i;

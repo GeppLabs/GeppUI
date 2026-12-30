@@ -11,6 +11,7 @@ use gpui::{
 };
 
 use super::fill::{Column, fill, go_past};
+use super::follow::{End, to_the_end};
 use super::groups::{self, Groups, Placed, within};
 use super::marks::Gap;
 use super::{FlowPart, FlowParts, FlowState, GroupKey, PartKey, TabWay};
@@ -27,6 +28,8 @@ pub(super) struct FlowBody {
     pub overscan: f64,
     /// The room that the bar has in this frame, when the flow gives it some only as it needs it.
     pub bar: Option<Pixels>,
+    /// The flow stays at its end.
+    pub end: Option<End>,
     pub view: EntityId,
 }
 
@@ -34,6 +37,8 @@ pub(super) struct FlowBody {
 pub(super) struct Laid {
     each: Vec<Placed>,
     hitbox: Hitbox,
+    /// The control that goes to the end, over the others.
+    to_end: Option<AnyElement>,
 }
 
 /// The parts that a frame has built so far.
@@ -187,18 +192,27 @@ impl Element for FlowBody {
         cx: &mut App,
     ) -> Laid {
         focus::look(window, cx);
+        let around = self.state.0.borrow().follow.around();
+        if let Some(around) = around {
+            window.set_focus_handle(&around, cx);
+        }
         // What was asked before the parts was not asked inside the flow.
         let before = window.take_autoscroll();
         let mask = Some(ContentMask { bounds });
         let each = window.with_content_mask(mask, |window| self.place(bounds, window, cx));
         let asked = window.take_autoscroll();
         let asked = asked.map(|asked| self.show(asked, bounds, window));
+        let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
+        let end = self.end.as_ref().filter(|_| !each.is_empty());
+        let end = end.filter(|end| !self.state.0.borrow_mut().sees_the_end(end.news));
+        let to_end = end.map(|end| to_the_end(end, &self.state, bounds, window, cx));
         if let Some(asked) = asked.or(before) {
             window.request_autoscroll(asked);
         }
         Laid {
             each,
-            hitbox: window.insert_hitbox(bounds, HitboxBehavior::Normal),
+            hitbox,
+            to_end,
         }
     }
 
@@ -214,8 +228,14 @@ impl Element for FlowBody {
     ) {
         // Registered before the parts paint, so what scrolls in one of them has the wheel first.
         self.listen(&laid.hitbox, window);
+        if self.end.is_some() {
+            self.state.hear_presses(&laid.hitbox, window);
+        }
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
             groups::paint(&mut laid.each, window, cx);
+            if let Some(to_end) = &mut laid.to_end {
+                to_end.paint(window, cx);
+            }
         });
     }
 }
@@ -370,7 +390,8 @@ impl FlowBody {
         if self.state.scroll_by(-by) {
             window.request_animation_frame();
         }
-        let own = self.state.0.borrow();
+        let mut own = self.state.0.borrow_mut();
+        own.follow.leave();
         let moved = px((was - own.scroll) as f32 * own.scale);
         Bounds::new(asked.origin + point(px(0.0), moved), asked.size).intersect(&bounds)
     }

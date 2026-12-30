@@ -275,6 +275,8 @@ pub struct Document {
     pub(crate) alternative: u64,
     pub(crate) composition: Option<Composition>,
     pub(crate) syntax: Highlighter,
+    /// It is prose, in which a line may have blanks of more than one kind ([`Document::is_prose_at`]).
+    pub(crate) is_prose: bool,
     /// Widest line in visible columns, for the version and tab size it was measured at.
     widest: Option<(u64, usize, usize)>,
     /// Bracket pairs and Markdown headings per line, and the last version's index.
@@ -300,6 +302,7 @@ impl Document {
             alternative: 1,
             composition: None,
             syntax: Highlighter::default(),
+            is_prose: false,
             widest: None,
             brackets: BracketCache::default(),
             folds: None,
@@ -380,6 +383,14 @@ impl Document {
             self.brackets.reset();
             self.folds = None;
         }
+    }
+
+    /// Whether `line` is prose: the document is, and the line is in no code of another language, such as
+    /// that between the fences of a Markdown document.
+    pub(crate) fn is_prose_at(&mut self, line: usize) -> bool {
+        self.is_prose
+            && (self.language() == Language::PlainText
+                || self.syntax.state_at(&self.buffer, line).host == 0)
     }
 
     /// The bracket pairs (and Markdown headings) of the current version.

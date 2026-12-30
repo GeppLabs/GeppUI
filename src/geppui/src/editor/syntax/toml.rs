@@ -49,7 +49,7 @@ pub(super) fn line(lx: &mut Lexer, mut st: LineState) -> LineState {
     let mut key_position = st.depth == 0;
     loop {
         lx.skip_spaces();
-        if lx.eof() {
+        if lx.done() {
             return st;
         }
         let start = lx.i;

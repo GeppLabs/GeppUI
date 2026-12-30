@@ -457,6 +457,11 @@ impl Button {
         self.focus = Some(handle.into());
         self
     }
+    /// With the id of what it is in before its own.
+    pub(crate) fn within(mut self, id: &str) -> Self {
+        self.id = format!("{id}-{}", self.id).into();
+        self
+    }
 }
 
 /// The label of the button `id` in the room it has: one line, cut at its end with an ellipsis.

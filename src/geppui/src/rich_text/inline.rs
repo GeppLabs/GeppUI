@@ -330,7 +330,18 @@ impl<'a> Inline<'a> {
             // The text of the link looks like an address and is not the one it leads to, or would be
             // the end of one: its signs are shown too.
             self.undo(&open);
+            let start = self.shown.len();
             self.push(&self.text[open.from..=at]);
+            if self.turned {
+                // By its look the words of a code keep their order, whatever is beside them.
+                let inside = self.codes.iter().rev();
+                let inside = inside.take_while(|code| code.start >= open.from);
+                let place = |at: usize| start + at - open.from;
+                let inside = inside.map(|code| place(code.start)..place(code.end));
+                for code in inside.collect::<Vec<_>>() {
+                    self.look(Part::Code, code);
+                }
+            }
             self.address(&address, After::Brackets, end);
         } else if same {
             self.undo(&open);

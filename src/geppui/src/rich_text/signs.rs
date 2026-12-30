@@ -56,6 +56,13 @@ pub(super) struct Fence {
 }
 
 impl Fence {
+    /// That of a code that no line ends.
+    pub(super) const ENDLESS: Self = Self {
+        sign: '`',
+        count: usize::MAX,
+        indentation: 0,
+    };
+
     /// The fence of `line`, and what is after it. Backticks with another one later on the line are
     /// code in a line.
     pub(super) fn of(line: &str) -> Option<(Fence, &str)> {

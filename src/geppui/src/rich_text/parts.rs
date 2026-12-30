@@ -32,13 +32,22 @@ impl Part {
         }
     }
 
+    /// The first block of the code that it is of, or its own.
+    pub(super) fn first(&self) -> usize {
+        match self {
+            Part::Lines(lines) => lines.first,
+            _ => self.block(),
+        }
+    }
+
     /// Whether it stands where `other` does and is taken to be as high. The text of a paragraph or of a
-    /// line may be another.
-    pub(super) fn is_like(&self, other: &Part) -> bool {
+    /// line may be another, and a code `at_the_end` of the text may have got longer.
+    pub(super) fn is_like(&self, other: &Part, at_the_end: bool) -> bool {
         match (self, other) {
             (Part::Lines(own), Part::Lines(other)) => {
-                let look = |lines: &Lines| (lines.block, lines.first, lines.rows, lines.folds);
-                look(own) == look(other) && own.is_last == other.is_last
+                let look = |lines: &Lines| (lines.block, lines.first, lines.folds, lines.is_last);
+                let has_grown = at_the_end && own.whole != other.whole;
+                look(own) == look(other) && (own.rows == other.rows || has_grown)
             }
             _ => self == other,
         }
@@ -59,7 +68,8 @@ pub(super) struct Lines {
     pub(super) runs_on: [bool; 2],
     /// The whole of the code, over all its blocks.
     pub(super) whole: Extent,
-    /// Whether it has the control that shows the rest of the code, or folds it.
+    /// Whether it has the control that copies the code, and the one that shows the rest of it, or folds it.
+    pub(super) copies: bool,
     pub(super) folds: bool,
     /// Whether it is the last part of the code that is shown.
     pub(super) is_last: bool,
@@ -120,11 +130,13 @@ pub(super) fn first_of(blocks: &[Block], index: usize) -> usize {
 }
 
 /// The parts of `blocks` from the block at `from` on, which goes on with none before it. `extents` has
-/// one for each block, and `is_open` says whether a person opened the code that begins at a block.
+/// one for each block, and `is_open` says whether a person opened the code that begins at a block. When
+/// the text still `grows`, a code at its end may be half of one, and nobody is to copy that.
 pub(super) fn parts(
     blocks: &[Block],
     extents: &[Extent],
     from: usize,
+    grows: bool,
     is_open: impl Fn(usize) -> bool,
 ) -> Vec<Part> {
     let mut parts = Vec::new();
@@ -140,7 +152,9 @@ pub(super) fn parts(
         let code = at..at + 1 + more;
         let extents = &extents[code.clone()];
         let whole = extents.iter().fold(Extent::default(), Extent::with);
-        let folds = whole.lines > FOLDED && matches!(block.kind, BlockKind::Code(_));
+        let is_code = matches!(block.kind, BlockKind::Code(_));
+        let copies = is_code && !(grows && code.end == blocks.len());
+        let folds = whole.lines > FOLDED && is_code;
         let most = if folds && !is_open(at) {
             FOLDED
         } else {
@@ -154,6 +168,7 @@ pub(super) fn parts(
                 rows: 0,
                 runs_on: [false; 2],
                 whole,
+                copies: copies && block == 0,
                 folds: false,
                 is_last: false,
             }

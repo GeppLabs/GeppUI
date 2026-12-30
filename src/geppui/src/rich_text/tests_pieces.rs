@@ -1,7 +1,7 @@
 //! A text that comes in pieces gives what the whole one gives, and costs its end alone.
 use super::limits::{BLOCK_LINES, BLOCK_MAX, BLOCKS_MAX, LOOKED_AT, TEXT_MAX};
 use super::tests::{read, said};
-use super::{Block, BlockKind, GoesOn, Reader};
+use super::{Block, BlockKind, GoesOn, Reader, code_to_copy};
 
 /// Texts whose blocks depend on more than one line or on more than one sign.
 fn texts() -> Vec<String> {
@@ -46,6 +46,11 @@ fn texts() -> Vec<String> {
     texts.push(long("a line of a paragraph\n", BLOCK_MAX * 2));
     texts.push(format!("{}\r\nb\r\n", "a".repeat(BLOCK_MAX)));
     texts.push(format!("{}\nb", "a".repeat(BLOCK_MAX)));
+    // A letter from the right after many from the left, in a line and in another one.
+    for unit in ["word ", "a line of a paragraph\n"] {
+        let half = long(unit, BLOCK_MAX - 500);
+        texts.push(format!("{half}\u{5d0} {half}"));
+    }
     texts
 }
 
@@ -225,6 +230,99 @@ fn a_block_has_room_for_what_can_be_laid_out_at_once() {
         blocks,
         [(2 * BLOCK_LINES - 1, None), (1, Some(GoesOn::NextLine))]
     );
+}
+
+/// The system lays each stretch of one direction out by itself.
+#[test]
+fn letters_beside_one_from_the_right_have_a_third_of_the_room() {
+    for (letter, alone) in [("a", 8192), ("\u{4e00}", 512)] {
+        for before in [0, 1, alone / 4, alone / 2, alone - 9] {
+            let line = |count: usize| letter.repeat(count);
+            let lines = |count: usize| format!("{}\n", line(63)).repeat(count / 64 + 1);
+            for text in [
+                format!("{}\u{5d0}{}", line(before), line(3 * alone)),
+                format!("{}\u{5d0}{}", lines(before), lines(3 * alone)),
+            ] {
+                for (text, fence) in [(text.clone(), ""), (format!("```\n{text}"), "```\n")] {
+                    let reader = read(&text);
+                    let mut whole = String::from(fence);
+                    for block in reader.blocks() {
+                        if block.goes_on == Some(GoesOn::NextLine) {
+                            whole.push('\n');
+                        }
+                        whole.push_str(&block.text);
+                        let is_mixed = block.text.contains('\u{5d0}');
+                        let most = if is_mixed { alone / 3 + 1 } else { alone };
+                        let count = block.text.chars().count();
+                        assert!(count <= most, "{letter} {before}: {count} of {most}");
+                    }
+                    assert_eq!(whole, text.trim_end());
+                    // It is not cut more often than that.
+                    assert!(reader.blocks().len() <= 6 + 3 * alone / (63 * BLOCK_LINES));
+                }
+            }
+        }
+    }
+}
+
+/// A mark takes what any other letter does, and not what stood in its place.
+#[test]
+fn what_becomes_a_mark_has_the_room_of_one() {
+    // A blank stays in prose.
+    for (letter, stays) in [
+        ("\u{1}", false),
+        ("\u{ad}", false),
+        ("\u{301}", false),
+        ("a\u{200d}", false),
+        ("a\u{a0}", true),
+        ("a\u{2003}", true),
+    ] {
+        let one = letter.repeat(3000);
+        let many = format!("{}\n", letter.repeat(60)).repeat(60);
+        for text in [one, many] {
+            for fence in ["", "```\n"] {
+                let reader = read(&format!("{fence}{text}"));
+                let marks = |block: &Block| block.text.matches('\u{fffd}').count();
+                let most = reader.blocks().iter().map(marks).max();
+                let stays = stays && fence.is_empty();
+                assert_eq!(most == Some(0), stays, "{letter:?} {fence:?}");
+                assert!(most <= Some(512), "{letter:?} {fence:?}: {most:?}");
+            }
+        }
+    }
+}
+
+/// A program says that all of the text is code, which no line of it can end.
+#[test]
+fn a_text_that_is_code_is_so_to_its_end() {
+    let text = "```\n# a\n\n> b\n~~~~\n````````\n- c\u{200d}d\n\n\te";
+    for (said, language) in [
+        ("rs", Some("Rust")),
+        ("", None),
+        ("text", None),
+        ("none of it", None),
+    ] {
+        for cut in text.char_indices().map(|(at, _)| at) {
+            let mut reader = Reader::code(said);
+            assert_eq!((reader.read(), reader.blocks().len()), (0, 0));
+            for piece in [&text[..cut], &text[cut..]] {
+                reader.push(piece);
+                assert_eq!(reader.read(), 0);
+            }
+            let [block] = reader.blocks() else {
+                panic!("{:?}", reader.blocks());
+            };
+            assert_eq!(block.kind, BlockKind::Code(language), "{said}");
+            // A joiner has a mark, as in any code.
+            assert_eq!(*block.text, text.replace('\u{200d}', "\u{fffd}"));
+        }
+    }
+    let long = "```\n".repeat(BLOCK_LINES + 1);
+    let mut reader = Reader::code("sh");
+    reader.push(&long);
+    reader.read();
+    assert_eq!(reader.blocks().len(), 2);
+    assert_eq!(code_to_copy(reader.blocks(), 1), long.trim_end());
 }
 
 #[test]

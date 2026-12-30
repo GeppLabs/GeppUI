@@ -34,7 +34,8 @@
 //! that is cut at the top of the view keeps the share of it that is above. Whoever goes to the end,
 //! by the key, by dragging the thumb there or with [`FlowState::scroll_to_end`], comes to the end of
 //! the last part. A flow does not stay there by itself when parts come, nor at the start when they come
-//! in above; a program that wants it asks [`FlowState::is_at_end`] or [`FlowState::is_at_start`].
+//! in above; a program that wants the end says so ([`Flow::follows_end`]), and one that wants the start
+//! asks [`FlowState::is_at_start`].
 //!
 //! **What is built besides** what is in view: the part that the host holds ([`Flow::holds`]), where
 //! the keyboard is, wherever it was scrolled to; and so much past each edge as the host asks for
@@ -57,6 +58,7 @@
 //! An idle flow schedules no frame: nothing animates and no timer runs.
 mod body;
 mod fill;
+mod follow;
 mod groups;
 mod gutter;
 mod marks;
@@ -70,6 +72,8 @@ mod tests_bar;
 mod tests_end;
 #[cfg(test)]
 mod tests_fill;
+#[cfg(test)]
+mod tests_follow;
 #[cfg(test)]
 mod tests_groups;
 #[cfg(test)]
@@ -169,7 +173,8 @@ pub trait FlowParts {
     /// changed) is now, in their order; none for one that went. The default looks at each one's
     /// previous index, then reads the keys once, until it has found them all. Called at most once
     /// per change of the revision, with the parts of a view, and once when the keyboard comes to
-    /// parts that are not built.
+    /// parts that are not built or the program goes to one by its key ([`FlowState::scroll_to_key`]). For
+    /// that one the index is 0, and says nothing.
     fn indices_of(&self, parts: &[(PartKey, usize)]) -> Vec<Option<usize>> {
         let count = self.count();
         let at_once = |key, was| (was < count && self.key(was) == key).then_some(was);
@@ -220,6 +225,7 @@ pub struct Flow {
     parts: Rc<dyn FlowParts>,
     held: Option<usize>,
     overscan: f32,
+    news: Option<u64>,
 }
 
 /// The flow `id` of `parts`, with its `state`, in the whole of the place it is in, with the bar of a
@@ -239,6 +245,7 @@ pub fn flow(id: impl Into<SharedString>, state: &FlowState, parts: Rc<dyn FlowPa
         parts,
         held: None,
         overscan: 0.0,
+        news: None,
     }
 }
 
@@ -283,11 +290,33 @@ impl Flow {
         self.overscan = pixels;
         self
     }
+    /// Stays at the end while parts come there or the last one grows, as a conversation does, from when
+    /// the person or the program comes to the end. The first thing that the person does in the flow ends
+    /// that: a scroll upwards, a key for something in it, a press in it. From then on nothing in view
+    /// moves, whatever comes above or below, and a control over the last lines goes back to the end
+    /// ([`crate::Labels::to_the_end`]). Its automation id is that of the flow with `-to-end` after it.
+    ///
+    /// `news` is a number that is another one whenever something came at the end, such as how many
+    /// letters came so far. The control says when it changed since the end was in view
+    /// ([`crate::Labels::new_below`]).
+    pub fn follows_end(mut self, news: u64) -> Self {
+        self.news = Some(news);
+        self
+    }
 }
 
 impl RenderOnce for Flow {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         marks::arrive(&self.state, self.parts.as_ref(), window, cx);
+        self.state.follow(self.news.is_some(), cx);
+        let end = self.news.map(|news| {
+            let keyboard = self.frame.keyboard.as_ref();
+            follow::End {
+                id: self.frame.id.clone(),
+                news,
+                own: keyboard.map(|(own, ..)| own.handle().clone()),
+            }
+        });
         let own = self.state.0.borrow().marks.own(window);
         let own = own.map(|own| div().absolute().track_focus(&own));
         let target: Rc<dyn ScrollTarget> = Rc::new(self.state.clone());
@@ -305,6 +334,7 @@ impl RenderOnce for Flow {
             held: self.held,
             overscan: f64::from(self.overscan.max(0.0)),
             bar,
+            end,
             view: window.current_view(),
         };
         self.frame.around(target, window, cx, |base, _| {

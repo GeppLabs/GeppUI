@@ -1,4 +1,5 @@
 //! How much of a text is read: the text comes from outside, so nothing of it is without a limit.
+use crate::editor::words::turns;
 
 /// The bytes of a text that are read.
 pub const TEXT_MAX: usize = 1024 * 1024;
@@ -10,7 +11,8 @@ pub const DEPTH_MAX: usize = 8;
 pub const NUMBER_MAX: usize = 4;
 /// How much a block has room for, and a line of it, before it goes on in another block: 8 KiB of the
 /// letters of Latin, Greek or Cyrillic, 1,024 letters of a script that is written from the right, 512 of
-/// any other. So a program can draw any block whole at once, whatever it is written in.
+/// any other, and of marks. In a block that has a letter from the right all others take three times as much. So a
+/// program can draw any block whole at once, whatever it is written in.
 pub const BLOCK_MAX: usize = 8 * 1024;
 /// The lines after which a block goes on in another one, so that a column of blocks draws only those in
 /// view.
@@ -30,11 +32,46 @@ pub(super) const PARENTHESES_MAX: usize = 4;
 pub(super) const SIGNS_MAX: usize = 3;
 
 /// How much of the room of a block a letter takes: its bytes, or more where it takes more to lay out.
-pub(super) fn room_of(letter: char) -> usize {
+fn room_of(letter: char) -> usize {
     match letter {
         '\0'..='\u{58f}' | '\u{1e00}'..='\u{206f}' => letter.len_utf8(),
         '\u{590}'..='\u{8ff}' => BLOCK_MAX / 1024,
         _ => BLOCK_MAX / 512,
+    }
+}
+
+/// How many times over a letter from the left takes its room beside one from the right: the system lays
+/// each stretch of one direction out by itself.
+const BESIDE_ANOTHER_WAY: usize = 3;
+
+/// How much of the room of a block some letters take.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Room {
+    from_the_left: usize,
+    from_the_right: usize,
+}
+
+impl Room {
+    pub(super) fn add(&mut self, letter: char) {
+        let way = if turns(letter) {
+            &mut self.from_the_right
+        } else {
+            &mut self.from_the_left
+        };
+        *way += room_of(letter);
+    }
+
+    /// That of these letters and of `more`.
+    pub(super) fn with(mut self, more: impl Iterator<Item = char>) -> Self {
+        more.for_each(|letter| self.add(letter));
+        self
+    }
+
+    pub(super) fn taken(self) -> usize {
+        match self.from_the_right {
+            0 => self.from_the_left,
+            other => other + BESIDE_ANOTHER_WAY * self.from_the_left,
+        }
     }
 }
 

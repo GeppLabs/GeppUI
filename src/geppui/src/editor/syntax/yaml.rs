@@ -4,7 +4,7 @@
 //!
 //! State: `mode` (normal, block scalar, double-quoted, single-quoted), `aux` the indentation
 //! of the line that opened a block scalar, `depth` the open flow collections.
-use super::lexer::Lexer;
+use super::lexer::{Lexer, looked_at};
 use super::{LineState, TokenKind as K};
 
 const NORMAL: u8 = 0;
@@ -48,7 +48,7 @@ pub(super) fn line(lx: &mut Lexer, mut st: LineState) -> LineState {
     }
     loop {
         lx.skip_spaces();
-        if lx.eof() {
+        if lx.done() {
             return st;
         }
         let start = lx.i;
@@ -65,7 +65,7 @@ pub(super) fn line(lx: &mut Lexer, mut st: LineState) -> LineState {
                 while matches!(lx.at(j), b'+' | b'-' | b'0'..=b'9') {
                     j += 1;
                 }
-                let rest = lx.s[j..].trim_start();
+                let rest = lx.after_blanks(j);
                 if rest.is_empty() || rest.starts_with('#') {
                     lx.emit(j, K::Operator);
                     st.mode = BLOCK;
@@ -185,8 +185,14 @@ fn scalar(lx: &mut Lexer, st: &LineState) {
     }
     let text = lx.s[start..j].trim_end();
     let end = start + text.len();
+    looked_at(j - end);
     if end == start {
-        lx.skip_char();
+        // Nothing but blanks of other kinds, all of them at once: they were looked through for this.
+        if j > start {
+            lx.i = j;
+        } else {
+            lx.skip_char();
+        }
         return;
     }
     let kind = if key {

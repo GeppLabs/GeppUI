@@ -4,7 +4,7 @@
 //!
 //! State: `mode` (code, block comment, string, raw string), `aux` the comment nesting or the
 //! raw string's `#` count.
-use super::lexer::{Lexer, is_ident_start};
+use super::lexer::{Lexer, is_ident_start, looked_at};
 use super::{LineState, TokenKind as K};
 
 const CODE: u8 = 0;
@@ -52,7 +52,7 @@ pub(super) fn line(lx: &mut Lexer, mut st: LineState) -> LineState {
             }
             _ => {
                 lx.skip_spaces();
-                if lx.eof() {
+                if lx.done() {
                     return st;
                 }
                 token(lx, &mut st);
@@ -199,6 +199,7 @@ fn char_or_lifetime(lx: &mut Lexer, start: usize) {
             while j < lx.len() && lx.at(j) != b'}' {
                 j += 1;
             }
+            lx.walk(j - quote);
         }
         j += 1;
     } else if j < lx.len() {
@@ -225,7 +226,9 @@ fn identifier(lx: &mut Lexer) {
     let word = &lx.s[start..end];
     let after_dot =
         lx.prev_non_space(start) == b'.' && !(start >= 2 && &lx.b[start - 2..start] == b"..");
-    let before = lx.s[..start].trim_end();
+    // Another blank is a letter of a word here.
+    let before = lx.s[..start].trim_end_matches([' ', '\t']);
+    looked_at(start - before.len());
     let after_fn = before.len() < start
         && before.ends_with("fn")
         && !before[..before.len() - 2].ends_with(|c: char| c.is_alphanumeric() || c == '_');

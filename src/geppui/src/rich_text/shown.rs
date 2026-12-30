@@ -1,17 +1,21 @@
 //! A formatted text that is shown: its blocks, and what a person did in it.
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
+use std::ops::Range;
 use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, ClipboardItem, EntityId, IntoElement, ParentElement, RenderOnce, SharedString,
-    Styled, Task, Window, div,
+    AnyElement, App, ClipboardItem, EntityId, FocusHandle, IntoElement, ParentElement, RenderOnce,
+    SharedString, Styled, Task, Window, div,
 };
 
+use super::limits::looked_at;
 use super::parts::{Extent, Lines, Part, first_of, keeps_lines, parts};
 use super::sideways::Sideways;
-use super::{Block, block, code, code_to_copy};
+use super::{Block, BlockKind, block, code, code_to_copy};
+use crate::editor::syntax::{Language, LineState, tokenize_line};
+use crate::flow::TabWay;
 use crate::focus;
 
 /// How long the control that copied a code says so.
@@ -29,17 +33,23 @@ pub(super) const COPIED: Duration = Duration::from_secs(2);
 /// nothing else: what is open or scrolled to the side stays as the text grows, by the number of the
 /// block that it begins with.
 ///
+/// Each place that shows a text has one of these of its own: two of other widths, as in two windows, would
+/// each measure what the other one drew, and might never rest.
+///
 /// **What a person sees.** Code does not wrap: it is scrolled to the side, all its blocks together,
 /// and a sign in a margin of its own says where a line goes on past an edge, or in the next line
 /// because it is too long for one. Its words stand in the order in which they are copied, also those
 /// that are written from the right. Of a code with more than 24 lines the first 24 show until a person
-/// opens it. A copy is always of the whole of it, and is made by the press of its control alone. It
-/// has the code of that moment: code that still grows does not say so, and the program says it when it
-/// matters.
+/// opens it. A copy is always of the whole of it, and is made by the press of its control alone. A code
+/// that may be half of one has no such control ([`RichText::set_growing`], [`RichText::set_cut`]). In the
+/// languages that the code editor knows code has its colours, as much nearer to that of the text as makes
+/// them readable where the ground of code is opaque. They are a guess and prove nothing: what looks like a
+/// comment may run.
 ///
 /// **What it does not say.** The marks of eight items, one in another, take about 295px with their
-/// longest numbers: in a narrow column they can leave no room for the words. A line ends without a sign
-/// where the system cannot draw a letter, and a paragraph that it cannot lay out has no mark.
+/// longest numbers: in a narrow column they can leave no room for the words. Where the system cannot draw
+/// a letter, a paragraph ends without a sign and a line of code is without up to 255 of the letters after
+/// it. A line of code that it cannot lay out is one mark, and a paragraph has none.
 ///
 /// **It looks like a text and not like the program.** It has no control but the two of a code, and no
 /// colour of something that can be pressed. A program that asks something, such as for a permission,
@@ -48,6 +58,8 @@ pub(super) const COPIED: Duration = Duration::from_secs(2);
 pub struct RichText {
     pub(super) id: SharedString,
     pub(super) shown: Rc<RefCell<Shown>>,
+    /// Whether Tab stops at its controls.
+    pub(super) tab: Rc<Cell<bool>>,
 }
 
 /// What a [`RichText`] holds.
@@ -57,7 +69,11 @@ pub(super) struct Shown {
     /// How large each block is, if its lines do not wrap.
     extents: Vec<Extent>,
     pub(super) parts: Vec<Part>,
+    /// Those with a control that they have wherever it is drawn: the copy, or the one that shows the
+    /// rest.
+    stops: Vec<usize>,
     is_cut: bool,
+    grows: bool,
     revision: u64,
     /// The codes and tables that were shown, by the block that each begins with.
     pub(super) codes: BTreeMap<usize, Code>,
@@ -68,18 +84,55 @@ pub(super) struct Shown {
 pub(super) struct Code {
     pub(super) is_open: bool,
     pub(super) side: Rc<Sideways>,
+    /// How the reading of each of its blocks begins, for the colours, but for the first: as many as were
+    /// read.
+    starts: Vec<LineState>,
     /// It was copied, until the time for saying so is over.
     pub(super) copied: Option<Task<()>>,
+}
+
+/// The language of the colours of `block`; plain text for one that is not known.
+pub(super) fn language(block: &Block) -> Language {
+    match block.kind {
+        BlockKind::Code(Some(name)) => Language::from_id(name),
+        _ => Language::PlainText,
+    }
+}
+
+impl Code {
+    /// How the reading of the block at `lines` begins. The blocks before it are read once, when it shows
+    /// for the first time.
+    pub(super) fn start(&mut self, blocks: &[Block], lines: &Lines) -> LineState {
+        let language = language(&blocks[lines.block]);
+        if language == Language::PlainText {
+            return LineState::default();
+        }
+        let before = lines.block - lines.first;
+        let (mut state, mut tokens) = (LineState::default(), Vec::new());
+        if let Some(known) = self.starts.len().min(before).checked_sub(1) {
+            state = self.starts[known];
+        }
+        while self.starts.len() < before {
+            let text = &blocks[lines.first + self.starts.len()].text;
+            looked_at(text.len());
+            for line in text.split('\n') {
+                tokens.clear();
+                state = tokenize_line(language, line, state, &mut tokens);
+            }
+            self.starts.push(state);
+        }
+        state
+    }
 }
 
 impl RichText {
     /// A text without a block. The ids of its parts begin with `id`, which no other element of the window
     /// may have.
     pub fn new(id: impl Into<SharedString>) -> Self {
-        let shown = Rc::default();
         Self {
             id: id.into(),
-            shown,
+            shown: Rc::default(),
+            tab: Rc::new(Cell::new(true)),
         }
     }
 
@@ -97,6 +150,9 @@ impl RichText {
         }
         shown.blocks.truncate(first);
         shown.extents.truncate(first);
+        for (code, own) in &mut shown.codes {
+            own.starts.truncate(first.saturating_sub(*code));
+        }
         for block in blocks {
             shown.extents.push(Extent::of(&block));
             shown.blocks.push(block);
@@ -105,7 +161,7 @@ impl RichText {
     }
 
     /// Whether the text goes on beyond its last block: a line at the end says so
-    /// ([`crate::rich_text::Reader::is_cut`]).
+    /// ([`crate::rich_text::Reader::is_cut`]), and a code at the end has no control that copies it.
     pub fn set_cut(&self, is_cut: bool) {
         let mut shown = self.shown.borrow_mut();
         if shown.is_cut != is_cut {
@@ -115,6 +171,25 @@ impl RichText {
         }
     }
 
+    /// Whether more of the text is to come, which it is not until the program says so. A code at the end of
+    /// a text that grows may be half of one, so it has no control that copies it until another block
+    /// follows, or the text is whole.
+    pub fn set_growing(&self, grows: bool) {
+        let mut shown = self.shown.borrow_mut();
+        if shown.grows != grows {
+            shown.grows = grows;
+            let end = shown.blocks.len();
+            shown.arrange(end);
+        }
+    }
+
+    /// Whether Tab stops at its controls, as it does until the program says otherwise. In a place that only
+    /// shows the text, such as one that a person is arranging, it is to go past them. A press on one of
+    /// them does what it did.
+    pub fn set_tab_stop(&self, stops: bool) {
+        self.tab.set(stops);
+    }
+
     /// The number of its parts.
     pub fn count(&self) -> usize {
         self.shown.borrow().parts.len()
@@ -122,8 +197,8 @@ impl RichText {
 
     /// A number that grows when there are other parts, or one is taken to be higher or lower by lines of
     /// code ([`crate::FlowParts::revision`]), also when a person opens a code. A paragraph that only gets
-    /// longer keeps it, and so does a text whose place is taken by one with the same parts: until such a
-    /// part is drawn, a flow goes by the height that it knew.
+    /// longer keeps it, and so do a code at the end of the text and a text whose place is taken by one with
+    /// the same parts: until such a part is drawn, a flow goes by the height that it knew.
     ///
     /// A flow with several texts adds their numbers up, with one of its own that grows when it has other
     /// texts.
@@ -168,7 +243,8 @@ impl RichText {
             Part::Lines(lines) => {
                 let shown = &mut *shown;
                 let code = shown.codes.entry(lines.first).or_default();
-                code::element(self, &shown.blocks, lines, code, window, cx)
+                let start = code.start(&shown.blocks, &lines);
+                code::element(self, &shown.blocks, (lines, start), code, window, cx)
             }
             Part::End => block::end(format!("{}-end", self.id).into(), window, cx),
         }
@@ -195,6 +271,66 @@ impl RichText {
         };
         let part = parts.get(first..)?.iter().position(has_it)?;
         Some(first + part)
+    }
+
+    /// The first of the parts `among` at which Tab stops, or the last of them when it goes backward
+    /// ([`crate::FlowParts::stop`]): one with a control, or with code that was shown and can be scrolled
+    /// to the side.
+    pub fn stop(&self, among: Range<usize>, way: TabWay) -> Option<usize> {
+        if !self.tab.get() {
+            return None;
+        }
+        let shown = self.shown.borrow();
+        let end = among.end.min(shown.parts.len());
+        let parts = shown.parts.get(among.start..end)?;
+        let (first, last) = (parts.first()?.first(), parts.last()?.first());
+        let place = |part| shown.stops.partition_point(|stop| *stop < part);
+        let stops = &shown.stops[place(among.start)..place(end)];
+        let codes = shown.codes.range(first..=last);
+        let scrolls = codes.filter(|(_, code)| code.side.overflows());
+        let last_of = |(code, _): (&usize, _)| {
+            let after = shown.parts.partition_point(|part| part.first() <= *code);
+            after
+                .checked_sub(1)
+                .filter(|last| (among.start..end).contains(last))
+        };
+        let mut scrolls = scrolls.filter_map(last_of);
+        match way {
+            TabWay::Forward => [stops.first().copied(), scrolls.next()]
+                .into_iter()
+                .flatten()
+                .min(),
+            TabWay::Backward => stops.last().copied().max(scrolls.next_back()),
+        }
+    }
+
+    /// The focus of the first control of a part, or of the last one when Tab goes backward
+    /// ([`crate::FlowParts::focus`]).
+    pub fn focus(
+        &self,
+        part: usize,
+        way: TabWay,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<FocusHandle> {
+        let shown = self.shown.borrow();
+        let Some(Part::Lines(lines)) = shown.parts.get(part) else {
+            return None;
+        };
+        let code = shown.codes.get(&lines.first);
+        let scrolls = lines.is_last && code.is_some_and(|code| code.side.overflows());
+        // In the order of Tab.
+        let own = [
+            lines.copies.then(|| self.copy_id(lines)),
+            scrolls.then(|| self.lines_id(lines)),
+            lines.folds.then(|| self.fold_id(lines)),
+        ];
+        let mut own = own.into_iter().flatten();
+        let id = match way {
+            TabWay::Forward => own.next(),
+            TabWay::Backward => own.next_back(),
+        };
+        Some(focus::handle(id?, window, cx))
     }
 
     /// Copies the whole of the code that begins at the block `first`, on a person's press, and says so
@@ -256,6 +392,7 @@ impl Shown {
         let from = from.map_or(0, |before| first_of(&self.blocks, before));
         let kept = self.parts.partition_point(|part| part.block() < from);
         let old = self.parts.split_off(kept);
+        let count = old.len();
         let blocks = &self.blocks;
         self.codes.retain(|first, code| {
             if *first >= from {
@@ -266,14 +403,28 @@ impl Shown {
         });
         let codes = &self.codes;
         let is_open = |first| codes.get(&first).is_some_and(|code: &Code| code.is_open);
-        self.parts
-            .extend(parts(blocks, &self.extents, from, is_open));
+        let own = parts(
+            blocks,
+            &self.extents,
+            from,
+            self.grows || self.is_cut,
+            is_open,
+        );
+        self.parts.extend(own);
         if self.is_cut {
             self.parts.push(Part::End);
         }
+        let known = self.stops.partition_point(|stop| *stop < kept);
+        self.stops.truncate(known);
+        let new = self.parts.iter().enumerate().skip(kept);
+        let stops = new.filter_map(|(at, part)| {
+            let has_one = matches!(part, Part::Lines(lines) if lines.copies || lines.folds);
+            has_one.then_some(at)
+        });
+        self.stops.extend(stops);
         let new = &self.parts[kept..];
-        let is_like = |(old, new): (&Part, &Part)| old.is_like(new);
-        if old.len() != new.len() || !old.iter().zip(new).all(is_like) {
+        let is_like = |(at, (old, new)): (usize, (&Part, &Part))| old.is_like(new, at + 1 == count);
+        if count != new.len() || !old.iter().zip(new).enumerate().all(is_like) {
             self.revision += 1;
         }
     }

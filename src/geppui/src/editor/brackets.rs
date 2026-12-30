@@ -11,7 +11,7 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use super::buffer::TextBuffer;
-use super::syntax::{Highlighter, Language, LineState, Token, TokenKind, tokenize_line};
+use super::syntax::{Highlighter, Language, LineState, Token, TokenKind, looked_at, tokenize_line};
 
 /// The opening brackets a language pairs (the language configuration).
 pub fn opening_brackets(language: Language) -> &'static [u8] {
@@ -169,6 +169,8 @@ impl BracketIndex {
         let mut brackets: Vec<Bracket> = Vec::new();
         let mut headings = Vec::new();
         let mut stack: Vec<usize> = Vec::new();
+        // How many of each kind are in it: one that none is open for is not looked for.
+        let mut held = [0usize; 3];
         for (line, start, facts) in lines {
             if facts.heading > 0 {
                 headings.push((line, facts.heading));
@@ -185,12 +187,22 @@ impl BracketIndex {
                         pair: None,
                     });
                     stack.push(index);
+                    held[b.kind as usize] += 1;
                     continue;
                 }
-                match stack.iter().rposition(|&j| brackets[j].kind == b.kind) {
+                let is_partner = |&open: &usize| {
+                    looked_at(1);
+                    brackets[open].kind == b.kind
+                };
+                let partner = (held[b.kind as usize] > 0)
+                    .then(|| stack.iter().rposition(is_partner))
+                    .flatten();
+                match partner {
                     Some(at) => {
-                        stack.truncate(at + 1);
-                        let open = stack.pop().unwrap_or(0);
+                        let open = stack[at];
+                        for closed in stack.drain(at..) {
+                            held[brackets[closed].kind as usize] -= 1;
+                        }
                         brackets[open].pair = Some(index);
                         brackets.push(Bracket {
                             offset,

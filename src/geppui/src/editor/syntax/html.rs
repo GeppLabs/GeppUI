@@ -5,7 +5,7 @@
 //! contents follow the tag being read (script or style) and `depth` the quote of an
 //! attribute value spanning lines. Inside a script or style `host` names it and the other
 //! fields belong to the embedded tokenizer.
-use super::lexer::{Lexer, is_ident_start};
+use super::lexer::{Lexer, is_ident_start, looked_at};
 use super::{Language, LineState, TokenKind as K, run};
 
 const TEXT: u8 = 0;
@@ -68,7 +68,7 @@ pub(super) fn line(lx: &mut Lexer, mut st: LineState) -> LineState {
                 }
             }
             _ => {
-                if lx.eof() {
+                if lx.done() {
                     return st;
                 }
                 text(lx, &mut st);
@@ -80,8 +80,10 @@ pub(super) fn line(lx: &mut Lexer, mut st: LineState) -> LineState {
 /// Where `pattern` (lowercase ASCII) next starts, ignoring case.
 fn find_ci(lx: &Lexer, pattern: &str) -> Option<usize> {
     let p = pattern.as_bytes();
-    (lx.i..lx.len().saturating_sub(p.len() - 1))
-        .find(|&j| lx.b[j..j + p.len()].eq_ignore_ascii_case(p))
+    let mut places = lx.i..lx.len().saturating_sub(p.len() - 1);
+    let at = places.find(|&j| lx.b[j..j + p.len()].eq_ignore_ascii_case(p));
+    looked_at(at.unwrap_or(lx.len()) - lx.i);
+    at
 }
 
 fn text(lx: &mut Lexer, st: &mut LineState) {
@@ -130,11 +132,8 @@ fn text(lx: &mut Lexer, st: &mut LineState) {
     } else {
         // Plain text up to the next tag or entity.
         let skip = lx.s[start..].chars().next().map_or(1, char::len_utf8);
-        let rest = &lx.s[start + skip..];
-        let end = rest
-            .find(['<', '&'])
-            .map_or(lx.len(), |at| start + skip + at);
-        lx.i = end;
+        let end = lx.find_any(start + skip, &['<', '&']);
+        lx.i = end.unwrap_or(lx.len());
     }
 }
 
@@ -142,7 +141,7 @@ fn text(lx: &mut Lexer, st: &mut LineState) {
 fn tag(lx: &mut Lexer, st: &mut LineState) {
     loop {
         lx.skip_spaces();
-        if lx.eof() {
+        if lx.done() {
             return;
         }
         match lx.peek() {

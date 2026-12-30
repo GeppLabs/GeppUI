@@ -26,7 +26,7 @@ pub(super) fn line(lx: &mut Lexer, mut st: LineState) -> LineState {
             }
         }
         lx.skip_spaces();
-        if lx.eof() {
+        if lx.done() {
             return st;
         }
         let start = lx.i;
@@ -69,7 +69,7 @@ pub(super) fn line(lx: &mut Lexer, mut st: LineState) -> LineState {
                 st.depth = 1;
                 lx.operator();
             }
-            b'!' if lx.s[start + 1..].trim_start().starts_with("important") => {
+            b'!' if lx.after_blanks(start + 1).starts_with("important") => {
                 let at = lx.find(start, "important").unwrap_or(start) + "important".len();
                 lx.emit(at, K::Keyword);
             }
@@ -140,10 +140,6 @@ fn selector_ahead(lx: &Lexer) -> bool {
 }
 
 fn selector_ahead_from(lx: &Lexer, from: usize) -> bool {
-    let rest = &lx.s[from..];
-    match (rest.find('{'), rest.find(';')) {
-        (Some(brace), Some(semi)) => brace < semi,
-        (Some(_), None) => true,
-        _ => false,
-    }
+    let next = lx.find_any(from, &['{', ';']);
+    next.is_some_and(|at| lx.at(at) == b'{')
 }

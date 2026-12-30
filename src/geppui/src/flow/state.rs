@@ -7,6 +7,7 @@ use std::rc::Rc;
 use gpui::{Bounds, Pixels, Point, Size, point, px};
 
 use super::fill::{SLACK, Start};
+use super::follow::Follow;
 use super::gutter::{Frame, Gutter};
 use super::marks::Marks;
 use super::{FlowParts, PartKey};
@@ -47,6 +48,7 @@ pub(super) struct Inner {
     /// A part that this frame built has another height than was taken.
     pub has_learned: bool,
     pub marks: Marks,
+    pub follow: Follow,
     gutter: Gutter,
 }
 
@@ -69,6 +71,8 @@ enum Goes {
     End,
     /// The part at the index.
     To(usize, ScrollTo),
+    /// The part of the key.
+    Key(PartKey, ScrollTo),
 }
 
 impl Default for Inner {
@@ -88,6 +92,7 @@ impl Default for Inner {
             visible: 0..0,
             has_learned: false,
             marks: Marks::default(),
+            follow: Follow::default(),
             gutter: Gutter::default(),
         }
     }
@@ -128,16 +133,12 @@ impl FlowState {
     }
 
     /// Whether nothing is below what the last frame showed, but for less than a pixel of the window;
-    /// or whether the next one goes to the end. A flow that was not drawn yet is not there. A
-    /// program that stays at the end while parts come asks this before it draws the flow, and then
-    /// calls [`FlowState::scroll_to_end`].
+    /// or whether the next one goes to the end. A flow that was not drawn yet is not there. One that
+    /// is to stay at the end while parts come is asked to by [`super::Flow::follows_end`].
     pub fn is_at_end(&self) -> bool {
         let own = self.0.borrow();
-        match own.goes {
-            Some(Goes::End) => true,
-            Some(_) => false,
-            None => own.revision.is_some() && own.scroll + own.pixel() > own.max_scroll(),
-        }
+        let there = || own.revision.is_some() && own.shows_its_end();
+        own.goes_to_the_end().unwrap_or_else(there)
     }
 
     /// Whether nothing is above what the last frame showed, or the next one goes to the start. Parts
@@ -162,6 +163,12 @@ impl FlowState {
     /// Brings the part that has this index at the next frame into view.
     pub fn scroll_to(&self, index: usize, to: ScrollTo) {
         self.0.borrow_mut().goes = Some(Goes::To(index, to));
+    }
+
+    /// Brings the part of this key into view at the next frame. When there is none, everything stays
+    /// where it is.
+    pub fn scroll_to_key(&self, key: PartKey, to: ScrollTo) {
+        self.0.borrow_mut().goes = Some(Goes::Key(key, to));
     }
 
     /// Goes to the start of the first part.
@@ -237,7 +244,31 @@ impl Inner {
     fn go_to(&mut self, scroll: f64) -> bool {
         self.goes = None;
         let to = scroll.clamp(0.0, self.max_scroll());
-        to != std::mem::replace(&mut self.scroll, to)
+        let was = std::mem::replace(&mut self.scroll, to);
+        // Where the end is not built yet, the next frame says whether this is it.
+        let last = self.placed.last();
+        let has_end = last.is_some_and(|(_, last)| self.heights.next_high(last + 1).is_none());
+        self.follow.comes = to >= was;
+        self.follow.stays = to >= was && has_end && self.shows_its_end();
+        to != was
+    }
+
+    /// Whether the next frame was sent to the end; none when it was sent nowhere.
+    pub fn goes_to_the_end(&self) -> Option<bool> {
+        self.goes.map(|goes| matches!(goes, Goes::End))
+    }
+
+    /// Whether less than a pixel of the window is below the view.
+    pub fn shows_its_end(&self) -> bool {
+        self.scroll + self.pixel() > self.max_scroll()
+    }
+
+    /// A button of the pointer went down, so far below the top of the view.
+    pub fn press(&mut self, at: Pixels) {
+        self.follow.leave();
+        let at = self.heights.at(self.scroll + self.css(at));
+        let pressed = self.placed.iter().find(|(_, index)| Some(*index) == at);
+        self.follow.held = pressed.map(|(key, _)| *key);
     }
 
     /// Less than a pixel of the window is what rounding left of parts that all have room.
@@ -310,25 +341,34 @@ impl Inner {
         let cut = self.sync(parts, width);
         let last = self.heights.count().checked_sub(1)?;
         let from_the_view = |index| self.heights.top(index) - self.scroll;
-        if let Some(goes) = self.goes.take() {
-            return Some(match goes {
-                Goes::Start => Start::Top(0, 0.0),
-                Goes::End => Start::Bottom(last),
-                Goes::To(index, to) => {
-                    let index = index.min(last);
-                    match to {
-                        ScrollTo::Nearest => Start::Whole(index, from_the_view(index)),
-                        ScrollTo::Top => Start::Top(index, 0.0),
-                        ScrollTo::Center => Start::Middle(index),
-                    }
-                }
-            });
+        let to = |index: usize, to| match to {
+            ScrollTo::Nearest => Start::Whole(index, from_the_view(index)),
+            ScrollTo::Top => Start::Top(index, 0.0),
+            ScrollTo::Center => Start::Middle(index),
+        };
+        let goes = self.goes.take();
+        let goes = goes.or(self.follow.stays.then_some(Goes::End));
+        let start = goes.and_then(|goes| match goes {
+            Goes::Start => Some(Start::Top(0, 0.0)),
+            Goes::End => Some(Start::Bottom(last)),
+            Goes::To(index, how) => Some(to(index.min(last), how)),
+            Goes::Key(key, how) => {
+                let index = parts.indices_of(&[(key, 0)]).first().copied().flatten();
+                index.map(|index| to(index.min(last), how))
+            }
+        });
+        if let Some(start) = start {
+            self.follow.leave();
+            self.follow.stays = matches!(start, Start::Bottom(_));
+            return Some(start);
         }
         // What the person sees stays, and what comes in above it goes up from there.
-        let stays = self.placed.iter().map(|(_, index)| *index).find(|index| {
+        let in_view = |index: &usize| {
             let top = from_the_view(*index);
             top < view - SLACK && top + self.heights.height(*index) > SLACK
-        });
+        };
+        let stays = self.held().filter(in_view);
+        let stays = stays.or_else(|| self.placed.iter().map(|(_, index)| *index).find(in_view));
         if let Some((index, share)) = cut.filter(|(index, _)| Some(*index) == stays) {
             return Some(Start::Cut(index, share));
         }
@@ -336,10 +376,19 @@ impl Inner {
         Some(Start::Top(first, from_the_view(first)))
     }
 
-    /// Reads the parts again when they changed or the width did, and keeps the
-    /// first part in view that is still there where it was. At another width that one is given, with
-    /// the share of it above the view, when it is cut there: its height changes, and what a person
-    /// reads of it is to stay.
+    /// The part that a button is down in, while it has its place in the last frame.
+    fn held(&self) -> Option<usize> {
+        let held = self.follow.held?;
+        let mut placed = self.placed.iter();
+        placed
+            .find(|(key, _)| *key == held)
+            .map(|(_, index)| *index)
+    }
+
+    /// Reads the parts again when they changed or the width did, and keeps the first part in view that
+    /// is still there where it was, or the one that a button is down in. At another width that one is
+    /// given, with the share of it above the view, when it is cut there: its height changes, and what a
+    /// person reads of it is to stay.
     fn sync(&mut self, parts: &dyn FlowParts, width: f32) -> Option<(usize, f64)> {
         let (revision, count) = (parts.revision(), parts.count());
         let same = self.has(revision, count);
@@ -348,7 +397,9 @@ impl Inner {
             return None;
         }
         self.width = width;
-        let mut stays = self.visible.clone().next().map(|first| (first, first));
+        let held = self.held().filter(|held| self.visible.contains(held));
+        let first = held.or_else(|| self.visible.clone().next());
+        let mut stays = first.map(|own| (own, own));
         if !same {
             let had = std::mem::take(&mut self.placed);
             let now = parts.indices_of(&had);
@@ -356,10 +407,14 @@ impl Inner {
                 now.filter(|now| *now < count).map(|now| (key, was, now))
             });
             let there: Vec<_> = there.collect();
-            let mut seen = there
-                .iter()
-                .filter(|(_, was, _)| self.visible.contains(was));
-            stays = seen.next().map(|(_, was, now)| (*was, *now));
+            let seen = || {
+                there
+                    .iter()
+                    .filter(|(_, was, _)| self.visible.contains(was))
+            };
+            let mut pressed = seen().filter(|(_, was, _)| Some(*was) == held);
+            let own = pressed.next().or_else(|| seen().next());
+            stays = own.map(|(_, was, now)| (*was, *now));
             self.placed = there.iter().map(|(key, _, now)| (*key, *now)).collect();
             self.placed.sort_unstable_by_key(|(_, index)| *index);
         }
@@ -424,5 +479,16 @@ impl Inner {
         }
         self.visible = from..end;
         self.placed = placed;
+        let shows_it = self.shows_its_end();
+        self.follow.stays |= std::mem::take(&mut self.follow.comes) && shows_it;
+    }
+
+    /// Whether this frame shows the end, of which the program says `news`.
+    pub fn sees_the_end(&mut self, news: u64) -> bool {
+        let shows_it = self.shows_its_end();
+        if shows_it || self.follow.seen.is_none() {
+            self.follow.seen = Some(news);
+        }
+        shows_it
     }
 }

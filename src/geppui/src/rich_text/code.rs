@@ -6,11 +6,13 @@ use gpui::{
 };
 
 use super::block::{above, fainter, placed, words};
-use super::code_lines::{MARGIN, ROW, code_lines};
+use super::code_lines::{MARGIN, ROW, Source, code_lines};
 use super::labels::{code_name, counted};
 use super::parts::{FOLDED, Lines};
-use super::shown::{Code, RichText};
+use super::shown::{Code, RichText, language};
 use super::{Block, BlockKind};
+use crate::editor::syntax::LineState;
+use crate::focus::ControlFocus;
 use crate::scroll::on_scroll_keys;
 use crate::{
     Accessible, Announce, AutomationId, FocusRing, Metrics, ScrollbarStyle, Theme, focus, icon,
@@ -45,17 +47,20 @@ struct Shows<'a> {
     text: &'a RichText,
     block: &'a Block,
     lines: Lines,
+    /// How the reading of the block begins, for the colours.
+    start: LineState,
     code: &'a Code,
     view: EntityId,
     m: Metrics,
     t: Theme,
 }
 
-/// The element of `lines`, which are of one of `blocks`. In `code` is what a person did in it.
+/// The element of `lines`, which are of one of `blocks` whose reading begins with `start`. In `code` is
+/// what a person did in it.
 pub(super) fn element(
     text: &RichText,
     blocks: &[Block],
-    lines: Lines,
+    (lines, start): (Lines, LineState),
     code: &Code,
     window: &mut Window,
     cx: &mut App,
@@ -66,6 +71,7 @@ pub(super) fn element(
         text,
         block: &blocks[block],
         lines,
+        start,
         code,
         view,
         m,
@@ -80,7 +86,7 @@ impl Shows<'_> {
         let lines = &self.lines;
         let is_code = self.block.kind != BlockKind::Table;
         let radius = self.m.px(if is_code { 8.0 } else { 0.0 });
-        let head = has_head(self.block, lines).then(|| self.head(cx));
+        let head = has_head(self.block, lines).then(|| self.head(window, cx));
         div()
             .w_full()
             .when(is_code, |el| el.bg(self.t.input))
@@ -91,6 +97,12 @@ impl Shows<'_> {
             .children(lines.folds.then(|| self.fold(window, cx)))
     }
 
+    /// The keyboard of the control with this id, at which Tab stops if the text lets it.
+    fn focus(&self, id: &SharedString, window: &Window, cx: &mut App) -> ControlFocus {
+        let own = ControlFocus::from(focus::handle(id.clone(), window, cx));
+        own.tab_stop(self.text.tab.get())
+    }
+
     /// The name of the language, if the text says one.
     fn language(&self) -> Option<&'static str> {
         match self.block.kind {
@@ -99,14 +111,15 @@ impl Shows<'_> {
         }
     }
 
-    /// The name of the language, and the control that copies the code.
-    fn head(&self, cx: &App) -> Div {
+    /// The name of the language, or that it is code, and the control that copies it.
+    fn head(&self, window: &Window, cx: &mut App) -> Div {
+        let id = self.text.copy_id(&self.lines);
+        let own = self.focus(&id, window, cx);
         let (m, says) = (self.m, &labels(cx).rich_text);
         let label = match self.lines.whole.lines {
             lines if lines > FOLDED => counted(&says.copy_all, lines),
             _ => says.copy.clone(),
         };
-        let id = self.text.copy_id(&self.lines);
         // It is said when it comes, and shows nothing: the sign on the control does.
         let said = self.code.copied.as_ref().map(|_| {
             let said = div().automation_id(format!("{id}-said")).absolute();
@@ -119,8 +132,10 @@ impl Shows<'_> {
             .size(24.0, 16.0)
             .radius(6.0)
             .color(fainter(&self.t))
+            .focus(own)
             .on_click(move |_, _, cx| text.copy(first, view, cx));
         let language = self.language().map(SharedString::new_static);
+        let language = language.unwrap_or_else(|| says.code.clone());
         words(12.0, 18.0, m, &self.t, cx)
             .flex()
             .items_center()
@@ -128,8 +143,8 @@ impl Shows<'_> {
             .h(m.px(HEAD))
             .pl(m.px(MARGIN))
             .pr(m.px(4.0))
-            .child(div().min_w_0().truncate().children(language))
-            .child(copy)
+            .child(div().min_w_0().truncate().child(language))
+            .children(self.lines.copies.then_some(copy))
             .children(said)
     }
 
@@ -142,21 +157,22 @@ impl Shows<'_> {
             BlockKind::Table => says.table.clone(),
             _ => code_name(says, self.language()),
         };
-        let shown: SharedString = if lines.shown.end == block.text.len() {
-            block.text.clone().into()
-        } else {
-            block.text[lines.shown.clone()].into()
-        };
         let id = self.text.lines_id(lines);
         let scrolls = lines.is_last && side.overflows();
-        let own = focus::handle(id.clone(), window, cx).tab_stop(scrolls);
+        let own = self.focus(&id, window, cx).tracked();
         let bar = lines.is_last.then(|| {
             let (id, style) = (format!("{id}-bar"), ScrollbarStyle::thin(&self.t));
             let bar = scrollbar(id, side.clone(), Axis::Horizontal, style);
             // Over the place of the lines, whose width is that of what the bar moves.
             div().absolute().inset_0().mx(m.px(MARGIN)).child(bar)
         });
-        let rows = code_lines(id.clone(), lines, &block.text, side, scrolls, window, cx);
+        let source = Source {
+            lines,
+            text: &block.text,
+            language: language(block),
+            start: self.start,
+        };
+        let (shown, rows) = code_lines(id.clone(), &source, side, scrolls, window, cx);
         // A press on what does not scroll leaves the keyboard where it is.
         let hears = scrolls || own.is_focused(window);
         div()
@@ -179,6 +195,8 @@ impl Shows<'_> {
     /// The control that shows the rest of the code, or its first lines again.
     fn fold(&self, window: &mut Window, cx: &mut App) -> AnyElement {
         let (m, is_open, hover) = (self.m, self.code.is_open, self.t.control_hover);
+        let id = self.text.fold_id(&self.lines);
+        let own_focus = self.focus(&id, window, cx);
         let says = &labels(cx).rich_text;
         let (label, turns) = if is_open {
             (counted(&says.show_fewer, FOLDED), 1.0)
@@ -187,7 +205,8 @@ impl Shows<'_> {
         };
         let sign = icon("chevron-down", m).size(14.0).color(fainter(&self.t));
         let (text, own, view) = (self.text.clone(), self.lines.clone(), self.view);
-        pressable(self.text.fold_id(&self.lines))
+        pressable(id)
+            .focus(Some(own_focus))
             .name(label.clone())
             .expanded(Some(is_open))
             .ring(FocusRing::Fixed(2.0))

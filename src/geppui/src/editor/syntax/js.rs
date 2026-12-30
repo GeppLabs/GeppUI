@@ -6,7 +6,7 @@
 //! State: `mode` (code, block comment, template, continued string, JSX tag), `depth` open
 //! `${` levels, `aux` braces open in the innermost level, `stack` the outer levels' braces
 //! (4 bits each).
-use super::lexer::{Lexer, is_ident_start};
+use super::lexer::{DEPTH_MAX, Lexer, is_ident_start};
 use super::{LineState, TokenKind as K};
 
 const CODE: u8 = 0;
@@ -164,7 +164,7 @@ pub(super) fn line(lx: &mut Lexer, mut st: LineState, ts: bool) -> LineState {
             }
             _ => {
                 lx.skip_spaces();
-                if lx.eof() {
+                if lx.done() {
                     return st;
                 }
                 token(lx, &mut st, &mut prev, ts);
@@ -358,6 +358,7 @@ fn regex(lx: &mut Lexer) -> bool {
     let mut class = false;
     loop {
         if j >= lx.len() {
+            lx.walk(j - lx.i);
             return false;
         }
         match lx.at(j) {
@@ -382,23 +383,26 @@ fn regex(lx: &mut Lexer) -> bool {
     true
 }
 
-/// The `}` closing the `{` at `open` on this line, skipping quoted text.
-fn matching_brace(b: &[u8], open: usize) -> Option<usize> {
+/// The `}` closing the `{` at `open` on this line, skipping quoted text. In a reader that is as deep as
+/// one goes nothing is closed.
+fn matching_brace(lx: &Lexer, open: usize) -> Option<usize> {
+    if lx.depth >= DEPTH_MAX {
+        return None;
+    }
     let mut depth = 0usize;
     let mut j = open;
-    while j < b.len() {
-        match b[j] {
+    let mut close = None;
+    while j < lx.len() && close.is_none() {
+        match lx.at(j) {
             b'{' => depth += 1,
             b'}' => {
                 depth -= 1;
-                if depth == 0 {
-                    return Some(j);
-                }
+                close = (depth == 0).then_some(j);
             }
             q @ (b'\'' | b'"' | b'`') => {
                 j += 1;
-                while j < b.len() && b[j] != q {
-                    if b[j] == b'\\' {
+                while j < lx.len() && lx.at(j) != q {
+                    if lx.at(j) == b'\\' {
                         j += 1;
                     }
                     j += 1;
@@ -408,14 +412,15 @@ fn matching_brace(b: &[u8], open: usize) -> Option<usize> {
         }
         j += 1;
     }
-    None
+    lx.walk(j - open);
+    close
 }
 
 /// Attributes of a JSX tag up to its `>` or `/>` (back to code) or the line end.
 fn jsx_tag(lx: &mut Lexer, st: &mut LineState, ts: bool) {
     loop {
         lx.skip_spaces();
-        if lx.eof() {
+        if lx.done() {
             return;
         }
         match lx.peek() {
@@ -435,7 +440,7 @@ fn jsx_tag(lx: &mut Lexer, st: &mut LineState, ts: bool) {
                 lx.string_body(q, false, start);
             }
             b'{' => {
-                let Some(close) = matching_brace(lx.b, lx.i) else {
+                let Some(close) = matching_brace(lx, lx.i) else {
                     st.mode = CODE;
                     return;
                 };

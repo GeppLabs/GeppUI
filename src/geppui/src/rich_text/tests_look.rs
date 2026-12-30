@@ -1,28 +1,11 @@
 //! How each kind of block looks, and what assistive technology has of it.
-use gpui::{Bounds, FontStyle, FontWeight, Hsla, Role, TestAppContext, point, px};
+use gpui::{Bounds, FontStyle, FontWeight, Role, TestAppContext, point, px};
 
 use super::block::{above, behind_code, fainter, runs};
 use super::tests_code::{open, shown};
 use super::tests_parts::read;
+use crate::theme::contrast;
 use crate::{Theme, labels};
-
-/// The ratio between two colours, from 1 to 21, as readable text is measured by: 4.5 is the least for a
-/// text of a normal size.
-fn contrast(text: Hsla, behind: Hsla) -> f32 {
-    let light = |color: Hsla| {
-        let color = color.to_rgb();
-        let part = |c: f32| {
-            if c <= 0.04045 {
-                c / 12.92
-            } else {
-                ((c + 0.055) / 1.055).powf(2.4)
-            }
-        };
-        0.2126 * part(color.r) + 0.7152 * part(color.g) + 0.0722 * part(color.b)
-    };
-    let (text, behind) = (light(text), light(behind));
-    (text.max(behind) + 0.05) / (text.min(behind) + 0.05)
-}
 
 #[test]
 fn the_fainter_text_is_as_readable_as_a_text_must_be() {
@@ -36,6 +19,8 @@ fn the_fainter_text_is_as_readable_as_a_text_must_be() {
             // The code block, and code in a line of a quotation.
             ("input", theme.input),
             ("behind code", behind_code(&theme)),
+            // What a person wrote (`crate::bubble`).
+            ("accent soft", theme.accent_soft),
         ];
         for (place, surface) in surfaces {
             for text in [fainter(&theme), theme.text] {

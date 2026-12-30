@@ -18,7 +18,7 @@ pub(super) fn code(lines: usize) -> String {
 
 fn parts_of(blocks: &[Block], is_open: bool) -> Vec<Part> {
     let extents: Vec<Extent> = blocks.iter().map(Extent::of).collect();
-    parts(blocks, &extents, 0, |_| is_open)
+    parts(blocks, &extents, 0, false, |_| is_open)
 }
 
 fn lines_of(parts: &[Part]) -> Vec<&Lines> {
@@ -133,7 +133,7 @@ fn codes_do_not_count_the_lines_of_each_other() {
     assert_eq!(all[2], Part::Block(2));
     // From a block on, they are those that the whole text has there.
     let extents: Vec<Extent> = blocks.iter().map(Extent::of).collect();
-    assert_eq!(parts(&blocks, &extents, 1, |_| false), all[1..]);
+    assert_eq!(parts(&blocks, &extents, 1, false, |_| false), all[1..]);
 }
 
 #[test]

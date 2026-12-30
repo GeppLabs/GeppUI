@@ -21,7 +21,8 @@ mod rust;
 mod toml;
 mod yaml;
 
-use lexer::Lexer;
+pub(super) use lexer::looked_at;
+use lexer::{Lexer, ahead};
 
 /// A highlighting language. Identifiers are lowercase language ids.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -197,7 +198,8 @@ pub fn tokenize_line(
     state: LineState,
     out: &mut Vec<Token>,
 ) -> LineState {
-    let mut lx = Lexer::new(line, out);
+    let left = ahead(line);
+    let mut lx = Lexer::new(line, &left, out);
     run(language, &mut lx, state)
 }
 
@@ -363,3 +365,5 @@ impl Highlighter {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_hostile;

@@ -353,6 +353,24 @@ impl Theme {
     }
 }
 
+/// The ratio between the light of two colours, from 1 to 21, as readable text is measured by: 4.5 is the
+/// least for a text of a normal size.
+pub(crate) fn contrast(one: Hsla, other: Hsla) -> f32 {
+    let light = |color: Hsla| {
+        let color = color.to_rgb();
+        let part = |c: f32| {
+            if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * part(color.r) + 0.7152 * part(color.g) + 0.0722 * part(color.b)
+    };
+    let (one, other) = (light(one), light(other));
+    (one.max(other) + 0.05) / (one.min(other) + 0.05)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

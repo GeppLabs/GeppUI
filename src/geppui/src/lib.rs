@@ -9,6 +9,7 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+pub mod action_line;
 pub mod actions;
 pub mod anchor;
 pub mod announcer;
@@ -18,6 +19,7 @@ pub mod automation;
 pub mod badge;
 mod blink;
 pub mod button;
+pub mod card;
 pub mod controls;
 pub mod dialog;
 pub mod disclosure;
@@ -42,6 +44,7 @@ mod per_window;
 mod placed_line;
 pub mod popover;
 pub mod pressable;
+pub mod progress;
 pub mod rich_text;
 pub mod scroll;
 pub mod scrollbar;
@@ -59,8 +62,10 @@ pub mod toast;
 pub mod tree;
 pub mod validation;
 pub mod views;
+pub mod working;
 mod wrapped_text;
 
+pub use action_line::{ActionLine, action_line};
 pub use actions::{DialogButton, DialogButtonKind, TextAction, dialog_button, text_action};
 pub use anchor::{AnchorHandle, anchor_probe};
 pub use announcer::Announcer;
@@ -72,6 +77,7 @@ pub use assets::GeppuiAssets;
 pub use automation::{Accessible, Announce, AutomationId};
 pub use badge::{Badge, badge};
 pub use button::{Button, IconButton, Titled, button, icon_button, titled};
+pub use card::{Bubble, Card, bubble, card};
 pub use controls::{Checkbox, Switch, checkbox, switch};
 pub use dialog::{Dialog, dialog};
 pub use disclosure::{Disclosure, disclosure};
@@ -97,6 +103,7 @@ pub use motion::{CubicBezier, Transition, Tween};
 pub use outline::{css_dashed_border, dashed_outline, outline_geometry};
 pub use popover::{Placement, Popover, menu_item, popover, popover_heading};
 pub use pressable::{FocusRing, PressState, Pressable, pressable};
+pub use progress::{ProgressBar, progress_bar};
 pub use rich_text::{RichText, RichTextLabels, WholeText, rich_text};
 pub use scroll::{ScrollArea, bars_needed, scroll_area};
 pub use scrollbar::{ScrollTarget, Scrollbar, ScrollbarStyle, scrollbar};
@@ -110,4 +117,5 @@ pub use theme::{Brightness, Shadow, Theme, ThemeName};
 pub use toast::{Toast, toast};
 pub use tree::{Tree, TreeHierarchy, TreeNodes, TreeRow, TreeState, tree};
 pub use validation::{ValidationBubble, validation_bubble, validation_duration_ms};
+pub use working::{Working, working};
 pub use wrapped_text::{WrappedText, wrapped_text};

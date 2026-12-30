@@ -1,7 +1,7 @@
 //! What a line adds to the blocks: what it stands in, and what it begins or goes on with.
-use super::characters::{MARK, mark, other_blank};
+use super::characters::{MARK, joiner, mark, other_blank};
 use super::languages::{self, Said};
-use super::limits::{BLOCK_LINES, BLOCK_MAX, BLOCKS_MAX, DEPTH_MAX, looked_at, room_of};
+use super::limits::{BLOCK_LINES, BLOCK_MAX, BLOCKS_MAX, DEPTH_MAX, Room, looked_at};
 use super::signs::{self, Fence};
 use super::{Block, BlockKind, GoesOn, Level, Mark, inline};
 
@@ -58,14 +58,21 @@ struct Leaf {
     inside: Vec<Level>,
     goes_on: Option<GoesOn>,
     text: String,
-    /// How much of the room of a block its lines take ([`room_of`]).
-    room: usize,
+    /// How much of the room of a block its lines take.
+    room: Room,
     lines: usize,
     /// Which one of [`Lines::blanks`] is its first.
     first_blank: usize,
 }
 
 impl Lines {
+    /// Of a text that is code from its first line to its last.
+    pub(super) fn code(language: Option<&'static str>) -> Self {
+        let mut lines = Self::default();
+        lines.open(BlockKind::Code(language), Some(Fence::ENDLESS), &[]);
+        lines
+    }
+
     /// Reads `line`, or a part of one, without its line feed. Gives whether it is code, in which
     /// other characters are shown than in a text.
     pub(super) fn read(&mut self, line: &str, part: LinePart, blocks: &mut Vec<Block>) -> bool {
@@ -379,7 +386,7 @@ impl Lines {
             inside,
             goes_on: None,
             text: String::new(),
-            room: 0,
+            room: Room::default(),
             lines: 0,
             first_blank: self.first_blank,
         });
@@ -393,13 +400,13 @@ impl Lines {
     /// Adds a line to the block that is open, or to another one that goes on with it.
     fn add(&mut self, line: &str, blocks: &mut Vec<Block>) {
         let Some(leaf) = &mut self.leaf else { return };
-        let full = leaf.room + line.chars().map(room_of).sum::<usize>() >= BLOCK_MAX;
+        let full = leaf.room.with(letters(line, leaf)).taken() >= BLOCK_MAX;
         if leaf.lines > 0 && (full || leaf.lines >= BLOCK_LINES) {
             return self.go_on(GoesOn::NextLine, line, blocks);
         }
         if leaf.lines > 0 {
             leaf.text.push('\n');
-            leaf.room += 1;
+            leaf.room.add('\n');
         }
         leaf.lines += 1;
         push(line, leaf);
@@ -424,7 +431,7 @@ impl Lines {
             inside,
             goes_on: Some(how),
             text: String::new(),
-            room: 0,
+            room: Room::default(),
             lines: 1,
             first_blank: self.first_blank,
         };
@@ -433,9 +440,17 @@ impl Lines {
     }
 }
 
-/// Adds `line` to the text of `leaf`. In code a joiner is a mark too.
+/// The letters of `line` as `leaf` gets them: in code a joiner is a mark too, and so is another blank than
+/// a space.
+fn letters<'a>(line: &'a str, leaf: &Leaf) -> impl Iterator<Item = char> + use<'a> {
+    let is_code = leaf.fence.is_some();
+    let goes = move |c: char| is_code && (joiner(c) || other_blank(c));
+    line.chars().map(move |c| if goes(c) { MARK } else { c })
+}
+
+/// Adds `line` to the text of `leaf`, as its [`letters`].
 fn push(line: &str, leaf: &mut Leaf) {
-    leaf.room += line.chars().map(room_of).sum::<usize>();
+    leaf.room = leaf.room.with(letters(line, leaf));
     match leaf.fence {
         Some(_) => mark(line, true, &mut leaf.text),
         None => leaf.text.push_str(line),

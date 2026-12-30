@@ -61,11 +61,13 @@ mod find_widget;
 mod ids;
 mod keys;
 mod places;
+mod substitutes;
 #[cfg(test)]
 mod tests_order;
 use crate::{Accessible, AutomationId, Metrics, appearance, metrics};
 use drag::{Drag, Granularity};
 use find_widget::FindState;
+use substitutes::{Substitute, display_text, from_display, to_display};
 
 /// Lines longer than this many bytes are shaped only around the visible columns.
 pub const LONG_LINE: usize = 4096;
@@ -133,76 +135,6 @@ struct Message {
 struct FoldClick {
     line: usize,
     chevron: bool,
-}
-
-/// A displayed substitute: a tab as spaces, a character that is not drawn as its picture.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Substitute {
-    /// Byte in the row's window of the line.
-    at: usize,
-    /// Byte length in the line and in the display text.
-    source: usize,
-    shown: usize,
-}
-
-/// The display text of a window of a line, and where its substitutes are.
-fn display_text(line: &str, window: Range<usize>, tab: usize) -> (String, Vec<Substitute>) {
-    let mut out = String::with_capacity(window.len());
-    let mut substitutes = Vec::new();
-    let mut visible = words::visible_column(line, window.start, tab);
-    let picture = words::pictures(line);
-    for (at, c) in line[window].char_indices() {
-        let next = words::next_visible(c, visible, tab);
-        if c == '\t' {
-            let width = next - visible;
-            substitutes.push(Substitute {
-                at,
-                source: 1,
-                shown: width,
-            });
-            out.extend(std::iter::repeat_n(' ', width));
-        } else if let Some(picture) = picture(c) {
-            substitutes.push(Substitute {
-                at,
-                source: c.len_utf8(),
-                shown: picture.len_utf8(),
-            });
-            out.push(picture);
-        } else {
-            out.push(c);
-        }
-        visible = next;
-    }
-    (out, substitutes)
-}
-
-/// The display byte of window byte `at`.
-fn to_display(substitutes: &[Substitute], at: usize) -> usize {
-    substitutes
-        .iter()
-        .take_while(|s| s.at < at)
-        .fold(at, |d, s| d + s.shown - s.source)
-}
-
-/// The window byte of display byte `shown`; inside a substitute, its nearer side.
-fn from_display(substitutes: &[Substitute], shown: usize) -> usize {
-    // How much longer the text and the substitutes before are; a mark can be the shorter one.
-    let (mut longer, mut before) = (0, 0);
-    for s in substitutes {
-        let start = s.at + longer - before;
-        if shown <= start {
-            break;
-        }
-        if shown < start + s.shown {
-            return if (shown - start) * 2 <= s.shown {
-                s.at
-            } else {
-                s.at + s.source
-            };
-        }
-        (longer, before) = (longer + s.shown, before + s.source);
-    }
-    shown + before - longer
 }
 
 /// How a run of a row is drawn.
@@ -678,6 +610,25 @@ impl CodeEditor {
     /// The highlighting and comment language of the document in every view; [`Language::from_id`] maps language ids.
     pub fn set_language(&mut self, language: Language, cx: &mut Context<Self>) {
         self.model.borrow_mut().doc.set_language(language);
+        cx.notify();
+        self.for_other_views(cx, |_, cx| cx.notify());
+    }
+    /// Whether the document is prose, in every view; it is not until the program says so. In code every
+    /// blank that is no space is a mark, since what reads code does not take it for one, and so is a letter
+    /// of which nothing is seen, such as U+3164. A wide space (U+3000) is no mark between two letters of Han
+    /// or kana, or between one and an end of the line, when at most seven stand in a row.
+    ///
+    /// In prose a wide space needs such a letter on one side alone, the blanks that keep a line from being
+    /// parted (U+00A0, U+202F) are drawn as they are, and a letter of which nothing is seen is a mark only
+    /// in a line with a letter that is written from the right. The lines between the fences of a Markdown
+    /// document are code all the same. So may be a document in a language without colours here.
+    ///
+    /// What has no width and moves nothing, such as U+200B, has no mark in either.
+    pub fn set_prose(&mut self, is_prose: bool, cx: &mut Context<Self>) {
+        if self.model.borrow().doc.is_prose == is_prose {
+            return;
+        }
+        self.model.borrow_mut().doc.is_prose = is_prose;
         cx.notify();
         self.for_other_views(cx, |_, cx| cx.notify());
     }
@@ -1281,14 +1232,15 @@ impl CodeEditor {
     /// The accessible value: the primary caret's line as it is shown (a whole document would be
     /// rebuilt every frame).
     fn accessible_line(&self) -> SharedString {
-        let shared = self.model.borrow();
-        let b = shared.doc.buffer();
-        let line = b.line(b.line_of(self.cursors.primary().head));
+        let mut shared = self.model.borrow_mut();
+        let line = shared.doc.buffer().line_of(self.cursors.primary().head);
+        let is_prose = shared.doc.is_prose_at(line);
+        let line = shared.doc.buffer().line(line);
         let mut end = line.len().min(1000);
         while !line.is_char_boundary(end) {
             end -= 1;
         }
-        words::shown(line, end).into()
+        words::shown(line, end, is_prose).into()
     }
 }
 
@@ -1815,6 +1767,7 @@ impl Element for EditorElement {
         let mut tokens = Vec::new();
         for row in first_row..last_row {
             let line = hidden.line(row);
+            let is_prose = doc.is_prose_at(line);
             let (b, syntax) = (&doc.buffer, &mut doc.syntax);
             let text_line = b.line(line);
             let start = b.line_start(line);
@@ -1828,7 +1781,7 @@ impl Element for EditorElement {
             };
             syntax.line_tokens_in(b, line, window_range.clone(), &mut tokens);
             let x0 = advance * words::visible_column(text_line, window_range.start, tab) as f32;
-            let (shown, substitutes) = display_text(text_line, window_range.clone(), tab);
+            let (shown, substitutes) = display_text(text_line, window_range.clone(), tab, is_prose);
             let line_marked = marked.as_ref().and_then(|r| {
                 let (a, z) = (r.start.max(start), r.end.min(start + text_line.len()));
                 (a < z).then(|| a - start..z - start)
@@ -2868,7 +2821,7 @@ mod tests {
 
     #[test]
     fn display_substitutes_map_both_ways() {
-        let (shown, subs) = display_text("a\tb\u{0}c", 0..5, 4);
+        let (shown, subs) = display_text("a\tb\u{0}c", 0..5, 4, false);
         assert_eq!(shown, "a   b\u{2400}c");
         assert_eq!(to_display(&subs, 0), 0);
         assert_eq!(to_display(&subs, 2), 4, "after the tab");
@@ -2879,26 +2832,28 @@ mod tests {
         assert_eq!(from_display(&subs, 8), 4);
         assert_eq!(from_display(&subs, 9), 5);
         // A window keeps the line's tab stops.
-        let (shown, _) = display_text("ab\tc", 1..4, 4);
+        let (shown, _) = display_text("ab\tc", 1..4, 4, false);
         assert_eq!(shown, "b  c");
         // What changes the order of the text without being seen is a mark of its own place.
         for c in ['\u{202a}', '\u{202e}', '\u{2066}', '\u{200e}', '\u{200f}'] {
-            let (shown, subs) = display_text(&format!("a{c}bc"), 0..6, 4);
+            let (shown, subs) = display_text(&format!("a{c}bc"), 0..6, 4, false);
             assert_eq!(shown, "a\u{fffd}bc");
             assert_eq!([1, 4, 5].map(|at| to_display(&subs, at)), [1, 4, 5]);
             assert_eq!([1, 2, 3, 4].map(|at| from_display(&subs, at)), [1, 1, 4, 4]);
         }
-        // So is a blank letter, where the line has a right-to-left one, in the window or before
-        // it. This one takes a byte more than its mark.
+        // So is a blank letter: in code always, and in prose where the line has a right-to-left
+        // one, in the window or before it. This one takes a byte more than its mark.
         let blank = "\u{5d0}\u{1d159}bc";
-        let (shown, subs) = display_text(blank, 2..8, 4);
+        let (shown, subs) = display_text(blank, 2..8, 4, false);
         assert_eq!(shown, "\u{fffd}bc");
         assert_eq!([0, 4, 5, 6].map(|at| to_display(&subs, at)), [0, 3, 4, 5]);
         assert_eq!(
             [0, 1, 2, 3, 5].map(|at| from_display(&subs, at)),
             [0, 0, 4, 4, 6]
         );
-        assert_eq!(display_text(&blank[2..], 0..6, 4).0, blank[2..]);
+        assert_eq!(display_text(blank, 2..8, 4, true).0, shown);
+        assert_eq!(display_text(&blank[2..], 0..6, 4, false).0, shown);
+        assert_eq!(display_text(&blank[2..], 0..6, 4, true).0, blank[2..]);
         assert_eq!(utf8_in("a😀b", 1..3), 1..5);
     }
 

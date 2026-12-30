@@ -1,6 +1,7 @@
 //! The texts GeppUI's primitives show on their own: a dialog's close button, a framed text
 //! input's clear button, the message of a required field left empty, a spacing guide's
-//! measure, the code editor's texts and those beside a formatted text.
+//! measure, the code editor's texts, those beside a formatted text, and the control that goes to the
+//! end of a list.
 //!
 //! They are English by default. A host that shows another language installs its own with
 //! [`Labels::install`] (again whenever its language changes); every primitive reads them
@@ -26,6 +27,11 @@ pub struct Labels {
     pub value_missing: SharedString,
     /// The measure on a spacing guide while a widget moves: `{0}` is the gap in CSS pixels.
     pub spacing: SharedString,
+    /// The control that goes to the end of a list that stays there ([`crate::Flow::follows_end`]): its
+    /// accessible name and tooltip.
+    pub to_the_end: SharedString,
+    /// What that control says when something came at the end since it was in view.
+    pub new_below: SharedString,
     /// The code editor and its find widget.
     pub editor: EditorLabels,
     /// A formatted text ([`crate::rich_text`](mod@crate::rich_text)): the controls of its code and what is
@@ -41,6 +47,8 @@ impl Default for Labels {
             clear: "Clear".into(),
             value_missing: "Please fill out this field.".into(),
             spacing: "{0}px".into(),
+            to_the_end: "Go to the end".into(),
+            new_below: "New below".into(),
             editor: EditorLabels::default(),
             rich_text: RichTextLabels::default(),
         }

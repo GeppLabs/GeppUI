@@ -309,12 +309,70 @@ pub fn pictures(line: &str) -> impl Fn(char) -> Option<char> {
     move |c| picture(c).or_else(|| unseen(c).then_some(char::REPLACEMENT_CHARACTER))
 }
 
-/// The first `end` bytes of `line` as the editor shows them there, but for its tabs: with what
-/// stands for each character that is not drawn as it is ([`pictures`]).
-pub fn shown(line: &str, end: usize) -> String {
+/// Whether `c` is another blank than a space, a tab or what separates lines. It looks like a space, and
+/// what reads code takes it for a part of a word, or for an error.
+pub fn other_blank(c: char) -> bool {
+    c.is_whitespace() && !control(c) && c != ' '
+}
+
+/// Whether `c` is of a script whose space is U+3000: Han, or one of the two of kana.
+fn has_wide_space(c: char) -> bool {
+    matches!(
+        c,
+        '\u{3005}'..='\u{3007}'
+            | '\u{3041}'..='\u{30ff}'
+            | '\u{31f0}'..='\u{31ff}'
+            | '\u{3400}'..='\u{4dbf}'
+            | '\u{4e00}'..='\u{9fff}'
+            | '\u{f900}'..='\u{faff}'
+            | '\u{ff66}'..='\u{ff9f}'
+            | '\u{20000}'..='\u{3ffff}'
+    )
+}
+
+/// How many U+3000 in a row are looked past, for what they stand beside.
+const WIDE_SPACES: usize = 8;
+
+/// Whether the first of `letters` that is no U+3000 is of a script with that space; `None` when nothing
+/// else stands on that side.
+fn beside(mut letters: impl Iterator<Item = char>) -> Option<bool> {
+    let mut near = letters.by_ref().take(WIDE_SPACES);
+    let other = near.find(|c| *c != '\u{3000}');
+    other
+        .map(has_wide_space)
+        .or_else(|| letters.next().map(|_| false))
+}
+
+/// What stands for the character at a byte of `line`, a line of a document that a person edits, when it
+/// is not drawn as it is: [`pictures`], and a mark for each [`other_blank`] and, but in prose, for each
+/// [`blank`] letter: in prose it has one beside a letter that is written from the right alone, as in
+/// [`pictures`]. Some blanks stay where they are the right one: in prose U+00A0 and U+202F, which keep a
+/// line from being parted there, and U+3000 beside Han or kana. In code it is so between two of them
+/// alone, or between one and an end of the line, and up to seven in a row.
+///
+/// A character that has no width and moves nothing, such as U+200B, is drawn as nothing, in code too.
+pub fn document_pictures(line: &str, is_prose: bool) -> impl Fn(usize, char) -> Option<char> {
     let picture = pictures(line);
-    let shown = |c| picture(c).filter(|_| c != '\t').unwrap_or(c);
-    line[..end].chars().map(shown).collect()
+    let has_its_place = move |at: usize, c: char| match c {
+        '\u{a0}' | '\u{202f}' => is_prose,
+        '\u{3000}' => {
+            let sides = [beside(line[..at].chars().rev()), beside(line[at..].chars())];
+            sides.contains(&Some(true)) && (is_prose || !sides.contains(&Some(false)))
+        }
+        _ => false,
+    };
+    move |at, c| {
+        let is_blank = (other_blank(c) && !has_its_place(at, c)) || (!is_prose && blank(c));
+        picture(c).or_else(|| is_blank.then_some(char::REPLACEMENT_CHARACTER))
+    }
+}
+
+/// The first `end` bytes of `line` as the editor shows them there, but for its tabs: with what
+/// stands for each character that is not drawn as it is ([`document_pictures`]).
+pub fn shown(line: &str, end: usize, is_prose: bool) -> String {
+    let picture = document_pictures(line, is_prose);
+    let shown = |(at, c)| picture(at, c).filter(|_| c != '\t').unwrap_or(c);
+    line[..end].char_indices().map(shown).collect()
 }
 
 /// The visible column after `c` at visible column `column`.
@@ -426,6 +484,52 @@ mod tests {
         ] {
             assert_eq!(picture(c), shown, "{c:?}");
         }
+    }
+
+    #[test]
+    fn a_blank_that_is_no_space_has_a_mark_but_where_it_is_the_right_one() {
+        for (line, code, prose) in [
+            // Between two words of a command each looks like a space.
+            ("rm\u{a0}-r", "rm\u{fffd}-r", "rm\u{a0}-r"),
+            ("10\u{202f}%", "10\u{fffd}%", "10\u{202f}%"),
+            ("a\u{2003}b", "a\u{fffd}b", "a\u{fffd}b"),
+            ("a\u{3000}b", "a\u{fffd}b", "a\u{fffd}b"),
+            // It is the space of these.
+            ("\u{3000}\u{6f22}", "\u{3000}\u{6f22}", "\u{3000}\u{6f22}"),
+            (
+                "\u{30ab}\u{3000}\u{30ab}\u{3000}",
+                "\u{30ab}\u{3000}\u{30ab}\u{3000}",
+                "\u{30ab}\u{3000}\u{30ab}\u{3000}",
+            ),
+            // In code it may be taken for the space between two words of a command.
+            (
+                "\u{30ab}\u{3000}b\u{3000}\u{30ab}",
+                "\u{30ab}\u{fffd}b\u{fffd}\u{30ab}",
+                "\u{30ab}\u{3000}b\u{3000}\u{30ab}",
+            ),
+            ("\u{3000}", "\u{fffd}", "\u{fffd}"),
+            // Letters of which nothing is seen.
+            (
+                "a\u{115f}\u{1160}\u{2800}\u{3164}\u{ffa0}\u{1d159}b",
+                "a\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}b",
+                "a\u{115f}\u{1160}\u{2800}\u{3164}\u{ffa0}\u{1d159}b",
+            ),
+            (
+                "\u{3000}\u{3000}\u{4e00}",
+                "\u{3000}\u{3000}\u{4e00}",
+                "\u{3000}\u{3000}\u{4e00}",
+            ),
+            ("a\tb c", "a\tb c", "a\tb c"),
+        ] {
+            assert_eq!(shown(line, line.len(), false), code, "{line:?}");
+            assert_eq!(shown(line, line.len(), true), prose, "{line:?}");
+        }
+        // However many there are, few are looked past for one of them.
+        let many = "\u{3000}".repeat(20) + "\u{4e00}";
+        let marks = shown(&many, many.len(), true);
+        assert_eq!(marks.matches('\u{fffd}').count(), 20 - (WIDE_SPACES - 1));
+        let marks = shown(&many, many.len(), false);
+        assert_eq!(marks.matches('\u{fffd}').count(), 20);
     }
 
     #[test]
