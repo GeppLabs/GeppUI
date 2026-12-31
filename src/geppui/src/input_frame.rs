@@ -15,11 +15,10 @@ use gpui::{
     AnyElement, App, ClickEvent, Entity, Focusable, IntoElement, ParentElement, RenderOnce,
     SharedString, StyleRefinement, Styled, Window, div,
     prelude::{FluentBuilder, Refineable},
-    px,
 };
 
 use crate::pressable::{FocusRing, pressable};
-use crate::{TextField, icon, labels, metrics};
+use crate::{Ring, TextField, icon, labels, metrics};
 
 /// The frame of a text field; build it with [`input_frame`]. A host's styles refine the
 /// frame's own, and its children follow the field (a validation bubble).
@@ -95,9 +94,10 @@ impl ParentElement for InputFrame {
     }
 }
 
-/// Whether the frame of `field` has the focus ring.
-fn ringed(field: &TextField, window: &Window) -> bool {
-    field.is_focused(window) && !field.is_disabled()
+/// The ring of the frame of `field`: as its caret, whatever the last input was.
+fn ring_of(field: &TextField, window: &Window, cx: &App) -> Ring {
+    let width = metrics(window, cx).px(2.0);
+    Ring::whatever_came(&field.focus_handle(cx), width, window, cx).enabled(!field.is_disabled())
 }
 
 impl RenderOnce for InputFrame {
@@ -105,7 +105,7 @@ impl RenderOnce for InputFrame {
         let t = crate::theme(cx);
         let m = metrics(window, cx);
         let field = self.field.read(cx);
-        let focused = ringed(field, window);
+        let ring = ring_of(field, window, cx);
         let clears = self.clear && !field.is_disabled() && !field.text().is_empty();
         let clear_id = SharedString::from(format!("{}-clear", field.id()));
         let clear = clears.then(|| {
@@ -116,7 +116,7 @@ impl RenderOnce for InputFrame {
                 field.update(cx, |field, cx| field.clear(cx));
                 window.focus(&focus, cx);
             });
-            let (button, state) = pressable(clear_id)
+            let (button, state, _) = pressable(clear_id)
                 .name(name.clone())
                 .tooltip(Some(name))
                 .focusable(false)
@@ -147,18 +147,13 @@ impl RenderOnce for InputFrame {
             .when_some(self.weight, |el, weight| {
                 el.font_weight(crate::css_weight(weight))
             })
-            .when(focused, |el| {
-                el.shadow(vec![
-                    gpui::BoxShadow::new(px(0.0), px(0.0), t.ring).spread_radius(m.px(2.0)),
-                ])
-            })
             .when_some(self.icon, |el, name| {
                 el.child(icon(&name, m).size(16.0).color(t.text_muted))
             })
             .child(div().flex_1().min_w_0().child(self.field.clone()))
             .children(clear);
         frame.style().refine(&self.style);
-        frame.children(self.children)
+        ring.around(frame.children(self.children))
     }
 }
 
@@ -254,7 +249,7 @@ mod tests {
             });
         };
         let ring = |view: &mut ViewTest<Search>| {
-            view.update(|v, window, cx| super::ringed(v.field.read(cx), window))
+            view.update(|v, window, cx| super::ring_of(v.field.read(cx), window, cx).is_on())
         };
         assert!(ring(&mut view));
         disable(&mut view, true);

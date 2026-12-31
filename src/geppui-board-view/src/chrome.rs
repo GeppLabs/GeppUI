@@ -5,7 +5,7 @@
 //! (`geppui::keymap::controls::board`) to the consumer as [`KeyInput`]s.
 use std::{cell::RefCell, rc::Rc};
 
-use geppui::{Accessible, AutomationId, Metrics, Theme};
+use geppui::{Accessible, AutomationId, Metrics, Ring, Theme};
 use geppui_board::Direction;
 use gpui::{
     AnyElement, App, Div, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent,
@@ -203,29 +203,22 @@ pub(crate) fn build(
             .group_hover(group, |s| s.opacity(1.0))
             .cursor_grab()
             .on_mouse_down(MouseButton::Left, press_listener(press, c.on_press.clone()));
+        let mut ring = Ring::default();
         if let Some(k) = &c.keyboard {
             let focus = geppui::focus::handle(key, window, cx);
             // A focused grip stays visible (its icon included) without hover.
             let focused = focus.is_focused(window);
-            let ring = t.ring;
+            ring = Ring::of(&focus, gpui::px(2.0), window, cx);
             grip = grip
                 .when(focused, |el| el.opacity(1.0))
                 .track_focus(&focus)
                 .accessible_role(gpui::Role::Button)
                 .accessible_name(k.grip_label.clone())
-                .when_some(k.description.clone(), |el, text| el.aria_description(text))
-                .focus_visible(move |s| {
-                    s.shadow(vec![
-                        gpui::BoxShadow::new(gpui::px(0.0), gpui::px(0.0), ring)
-                            .spread_radius(gpui::px(2.0)),
-                    ])
-                });
+                .when_some(k.description.clone(), |el, text| el.aria_description(text));
             grip = keys(grip, &id, &c.zones, k.on_key.clone(), focus, watch.cloned());
         }
-        out.push(
-            grip.child(geppui::icon(&icon, m).size(14.0).color(t.text_muted))
-                .into_any_element(),
-        );
+        let grip = grip.child(geppui::icon(&icon, m).size(14.0).color(t.text_muted));
+        out.push(ring.around(grip).into_any_element());
     }
     out
 }

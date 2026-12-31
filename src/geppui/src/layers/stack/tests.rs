@@ -98,3 +98,44 @@ fn escape_is_of_the_innermost_layer_that_has_one() {
     assert_eq!(before, Some("close the menu"));
     assert_eq!(stack.escape(), None);
 }
+
+/// Whichever opened first, and whatever each of them stands in.
+#[test]
+fn the_guard_is_above_all_others() {
+    let mut stack = Layers::default();
+    let highest = Band::new(u8::MAX);
+    let dialog = open(&mut stack, "dialog", Band::DIALOG).0;
+    let guard = stack.open("guard".into(), Band::GUARD, Some(dialog));
+    let list = stack.open("list".into(), Band::LIST, Some(dialog));
+    let later = open(&mut stack, "later", highest).0;
+    let inner = stack.open("inner".into(), Band::NOTICE, Some(guard));
+    assert_eq!(ids(&stack), ["dialog", "list", "later", "guard", "inner"]);
+    for key in [dialog, list, later] {
+        assert!(stack.is_behind_guard(Some(key)));
+    }
+    assert!(
+        stack.is_behind_guard(None),
+        "the window itself is behind it"
+    );
+    for key in [guard, inner] {
+        assert!(!stack.is_behind_guard(Some(key)));
+        assert!(stack.is_guarded(key));
+    }
+    stack.close(inner);
+    stack.close(guard);
+    assert!(!stack.is_behind_guard(Some(dialog)));
+    assert!(!stack.is_behind_guard(None));
+}
+
+/// Its place in the tree stays the one of its owner: a layer there is prepared first.
+#[test]
+fn the_guard_waits_for_the_layers_below_it() {
+    let mut stack = Layers::default();
+    let guard = open(&mut stack, "guard", Band::GUARD).0;
+    let menu = open(&mut stack, "menu", Band::MENU).0;
+    let list = stack.open("list".into(), Band::LIST, Some(menu));
+    assert!(!stack.waits(menu));
+    assert!(stack.waits(guard), "the list is prepared a round later");
+    assert!(!stack.waits(list));
+    assert!(!stack.waits(guard));
+}

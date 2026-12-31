@@ -42,7 +42,7 @@ impl Host {
 
 impl Render for Host {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (go, state) = pressable("go")
+        let (go, state, _) = pressable("go")
             .name("Go")
             .toggled(Some(true))
             .disabled(self.disabled)
@@ -50,7 +50,7 @@ impl Render for Host {
             .click_handler(self.counter())
             .build(window, cx);
         self.seen.set(state);
-        let (row, _) = pressable("row")
+        let (row, ..) = pressable("row")
             .role(Role::Row)
             .name("Row")
             .click_handler(self.counter())

@@ -5,7 +5,7 @@ use super::over::OVER;
 pub(super) use crate::editor::words::other_blank;
 
 /// What stands for a character that is not shown.
-pub(super) const MARK: char = char::REPLACEMENT_CHARACTER;
+pub(crate) const MARK: char = char::REPLACEMENT_CHARACTER;
 /// The most marks over or under one letter: more would cover the lines around it.
 const OVER_MAX: usize = 3;
 
@@ -141,7 +141,7 @@ fn gives_way(c: char) -> bool {
 /// stays. A joiner stays where it joins something, and nowhere in `code`, where of all blanks only the
 /// space and the tab stay. What this gives is given again for itself, and also without the signs in it
 /// that did something.
-pub(super) fn mark(line: &str, code: bool, out: &mut String) {
+pub(crate) fn mark(line: &str, code: bool, out: &mut String) {
     looked_at(line.len());
     let mut joining = Joining::default();
     // The marks since the last letter.

@@ -5,19 +5,43 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement, RenderOnce,
-    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
+    App, FocusHandle, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div,
+    prelude::FluentBuilder,
 };
 
 use crate::focus::{self, ControlFocus};
+use crate::keymap::controls::pressable::CONTEXT;
+use crate::pressable::in_question;
 pub use crate::select::{Select, select};
-use crate::{Accessible, AutomationId, icon, metrics};
+use crate::{Accessible, AutomationId, Ring, icon, metrics};
 
 type Toggle = Rc<dyn Fn(&bool, &mut Window, &mut App)>;
 
-/// Focus ring of `button:focus-visible` (2px `--ring`, offset 3px), as a spread shadow.
-pub(crate) fn ring(color: Hsla, m: crate::Metrics, radius_offset: f32) -> gpui::BoxShadow {
-    gpui::BoxShadow::new(px(0.0), px(0.0), color).spread_radius(m.px(2.0 + radius_offset))
+/// The width of the focus ring of a switch and a checkbox, in CSS pixels.
+const RING: f32 = 3.0;
+
+/// `element`, the control focused through `own` that shows `on`, with Enter and Space in a question.
+/// Elsewhere they are clicks of the framework's own.
+fn keys_in_question<E: InteractiveElement>(
+    element: E,
+    own: &FocusHandle,
+    on: bool,
+    toggle: &Toggle,
+) -> E {
+    let toggle = toggle.clone();
+    let toggles = in_question(own.clone(), move |window, cx| toggle(&!on, window, cx));
+    element.key_context(CONTEXT).on_action(toggles)
+}
+
+/// The background and the border of a mark that is not set, which follow the colour scheme.
+pub(crate) fn unchecked(t: crate::Theme) -> (Hsla, Hsla) {
+    let (back, border) = if t.brightness == crate::Brightness::Dark {
+        (0x3b3b3b, 0x858585)
+    } else {
+        (0xffffff, 0x767676)
+    };
+    (gpui::rgb(back).into(), gpui::rgb(border).into())
 }
 
 /// The 30×18 switch; build it with [`switch`].
@@ -74,7 +98,8 @@ impl RenderOnce for Switch {
         let on = self.checked;
         let handler = self.on_toggle.clone().filter(|_| !self.disabled);
         let own = focus::control(&self.id, self.focus.clone(), window, cx);
-        div()
+        let ring = Ring::of(&own, m.px(RING), window, cx).enabled(!self.disabled);
+        let element = div()
             .automation_id(self.id.clone())
             .accessible_role(gpui::Role::Switch)
             .when(self.disabled, |el| {
@@ -87,7 +112,6 @@ impl RenderOnce for Switch {
                 gpui::Toggled::False
             })
             .when(!self.disabled, |el| focus::track(el, &own, window))
-            .focus_visible(move |s| s.shadow(vec![ring(t.ring, m, 1.0)]))
             .flex_none()
             .relative()
             .w(m.px(30.0))
@@ -98,7 +122,9 @@ impl RenderOnce for Switch {
             .bg(if on { t.accent } else { t.input })
             // A disabled switch looks the same and only stops taking input.
             .when(!self.disabled, |el| el.cursor_pointer())
-            .when_some(handler, |el, h| el.on_click(move |_, w, cx| h(&!on, w, cx)))
+            .when_some(handler, |el, h| {
+                keys_in_question(el, &own, on, &h).on_click(move |_, w, cx| h(&!on, w, cx))
+            })
             .child(
                 div()
                     .absolute()
@@ -112,7 +138,8 @@ impl RenderOnce for Switch {
                     } else {
                         t.text_muted
                     }),
-            )
+            );
+        ring.around(element)
     }
 }
 
@@ -173,17 +200,12 @@ impl RenderOnce for Checkbox {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = crate::theme(cx);
         let m = metrics(window, cx);
-        let dark = t.brightness == crate::Brightness::Dark;
         let on = self.checked;
-        // The unchecked box follows the colour scheme.
-        let (box_bg, box_border) = if dark {
-            (gpui::rgb(0x3b3b3b), gpui::rgb(0x858585))
-        } else {
-            (gpui::rgb(0xffffff), gpui::rgb(0x767676))
-        };
+        let (box_bg, box_border) = unchecked(t);
         let handler = self.on_toggle.clone().filter(|_| !self.disabled);
         let own = focus::control(&self.id, self.focus.clone(), window, cx);
-        div()
+        let ring = Ring::of(&own, m.px(RING), window, cx).enabled(!self.disabled);
+        let element = div()
             .automation_id(self.id.clone())
             .accessible_role(gpui::Role::CheckBox)
             .when(self.disabled, |el| {
@@ -196,7 +218,6 @@ impl RenderOnce for Checkbox {
                 gpui::Toggled::False
             })
             .when(!self.disabled, |el| focus::track(el, &own, window))
-            .focus_visible(move |s| s.shadow(vec![ring(t.ring, m, 1.0)]))
             .flex_none()
             .flex()
             .items_center()
@@ -204,11 +225,12 @@ impl RenderOnce for Checkbox {
             .size(m.px(self.size))
             .rounded(m.px(2.0))
             .border(m.border(1.0))
-            .border_color(if on { t.accent } else { box_border.into() })
-            .bg(if on { t.accent } else { box_bg.into() })
+            .border_color(if on { t.accent } else { box_border })
+            .bg(if on { t.accent } else { box_bg })
             .when(!self.disabled, |el| el.cursor_pointer())
             .when_some(handler, |el, h| {
-                el.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                keys_in_question(el, &own, on, &h)
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(move |_, w, cx| {
                         cx.stop_propagation();
                         h(&!on, w, cx)
@@ -220,6 +242,7 @@ impl RenderOnce for Checkbox {
                         .size(self.size - 2.0)
                         .color(t.primary_foreground),
                 )
-            })
+            });
+        ring.around(element)
     }
 }

@@ -7,12 +7,12 @@
 //! pressable("save").name("Save").on_click(save).px(m.px(11.0)).child("Save")
 //! ```
 //!
-//! A component whose look follows the hover builds it with the window and reads the
-//! [`PressState`] first:
+//! A component whose look follows the hover builds it with the window, reads the [`PressState`]
+//! first and puts the [`Ring`] around it last, since the ring follows the look too:
 //!
 //! ```text
-//! let (element, state) = pressable("save").name("Save").track_hover().build(window, cx);
-//! element.bg(if state.hovered { hover } else { rest }).child("Save")
+//! let (element, state, ring) = pressable("save").name("Save").track_hover().build(window, cx);
+//! ring.around(element.bg(if state.hovered { hover } else { rest }).child("Save"))
 //! ```
 //!
 //! The element it builds carries:
@@ -27,8 +27,10 @@
 //!   another pressable element. The action marks the press and the element's own key-down
 //!   listener acts on it in the same dispatch, where the key event says whether it is a
 //!   repeat; a binding of the same keys in an enclosing context therefore still sees the
-//!   key, and the element acts only if none of them takes it. The framework's built-in
-//!   keyboard click is ignored, so the keys are only those of the installed keymap;
+//!   key, and the element acts only if none of them takes it. While a
+//!   [`crate::question`](mod@crate::question) shows, the action is the click itself, and what
+//!   encloses the question sees no key. The framework's built-in keyboard click is ignored, so
+//!   the keys are only those of the installed keymap;
 //! - hover: a style applied while the pointer is over the enabled element
 //!   ([`Pressable::hover_style`]), and, when asked for ([`Pressable::track_hover`]) or when
 //!   the element has a tooltip, a tracked hover with an eased progress for icon motion
@@ -45,9 +47,12 @@ use gpui::{
     prelude::FluentBuilder, px,
 };
 
+use crate::automation::unavailable;
 use crate::focus::{self, ControlFocus};
 use crate::keymap::controls::pressable as keys;
-use crate::{Accessible, AutomationId, appearance, metrics, motion, motion::Transition};
+use crate::{
+    Accessible, AutomationId, Ring, appearance, layers, metrics, motion, motion::Transition,
+};
 
 #[cfg(test)]
 mod tests;
@@ -316,6 +321,7 @@ pub struct Pressable {
     tooltip: Option<SharedString>,
     tooltip_caption: Option<SharedString>,
     disabled: bool,
+    waits: bool,
     dimmed: Option<f32>,
     focusable: bool,
     focus: Option<ControlFocus>,
@@ -342,6 +348,7 @@ pub fn pressable(id: impl Into<SharedString>) -> Pressable {
         tooltip: None,
         tooltip_caption: None,
         disabled: false,
+        waits: false,
         dimmed: Some(0.5),
         focusable: true,
         focus: None,
@@ -378,7 +385,8 @@ impl StatefulInteractiveElement for Pressable {}
 
 impl RenderOnce for Pressable {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        self.build(window, cx).0
+        let (element, _, ring) = self.build(window, cx);
+        ring.around(element)
     }
 }
 
@@ -423,6 +431,12 @@ impl Pressable {
     /// tooltip; reported as disabled.
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+    /// Whether the element does nothing yet: it looks disabled and is reported as it, and keeps the
+    /// focus and hears a press, for its handler to refuse.
+    pub(crate) fn waits(mut self, waits: bool) -> Self {
+        self.waits = waits;
         self
     }
     /// The opacity while disabled (half by default); `None` leaves the dimming to the
@@ -501,10 +515,12 @@ impl Pressable {
         self
     }
 
-    /// The element with its id, accessibility, focus, activation and hover, and its state at
-    /// this frame. The caller adds its layout, colours and children.
-    pub fn build(self, window: &mut Window, cx: &mut App) -> (Stateful<Div>, PressState) {
+    /// The element with its id, accessibility, focus, activation and hover, its state at this
+    /// frame, and its focus ring. The caller adds its layout, colours and children, and then puts
+    /// the ring around it ([`Ring::around`]): without that nothing shows the keyboard focus.
+    pub fn build(self, window: &mut Window, cx: &mut App) -> (Stateful<Div>, PressState, Ring) {
         let disabled = self.disabled;
+        let looks_disabled = disabled || self.waits;
         let tracked =
             (self.track_hover || self.tooltip.is_some()).then(|| hover_state(&self.id, window, cx));
         let mut state = PressState {
@@ -517,21 +533,23 @@ impl Pressable {
             state.pressed = hover.read(cx).pressed;
         }
         let own = focus::control(&self.id, self.focus.clone(), window, cx);
-        let ring_color = crate::theme(cx).ring;
-        let focus_look: Option<FocusStyle> = match (self.focus_style, self.ring) {
-            (Some(style), _) => Some(style),
-            (None, FocusRing::None) => None,
-            (None, FocusRing::Fixed(width)) => Some(ring_style(ring_color, px(width))),
-            (None, FocusRing::Scaled(width)) => {
-                Some(ring_style(ring_color, metrics(window, cx).px(width)))
-            }
+        let width = match self.ring {
+            _ if self.focus_style.is_some() => None,
+            FocusRing::None => None,
+            FocusRing::Fixed(width) => Some(px(width)),
+            FocusRing::Scaled(width) => Some(metrics(window, cx).px(width)),
         };
         let focusable = self.focusable && !disabled;
+        let ring = width.map(|width| Ring::of(&own, width, window, cx));
+        let ring = ring.unwrap_or_default().enabled(focusable);
         let handler = self.on_click.filter(|_| !disabled);
         let element = self
             .base
             .accessible_role(self.role)
             .when(disabled, |el| focus::takes_press(el.accessible_disabled()))
+            .when(self.waits && !disabled, |el| {
+                unavailable(el.accessible_disabled())
+            })
             .when_some(self.name, |el, name| el.accessible_name(name))
             .when_some(self.description, |el, description| {
                 el.accessible_description(description)
@@ -544,12 +562,12 @@ impl Pressable {
                 el.accessible_expanded(expanded)
             })
             .when(focusable, |el| focus::track(el, &own, window))
-            .when_some(focus_look, |el, style| el.focus_visible(style))
-            .when_some(self.dimmed.filter(|_| disabled), |el, opacity| {
+            .when_some(self.focus_style, |el, style| el.focus_visible(style))
+            .when_some(self.dimmed.filter(|_| looks_disabled), |el, opacity| {
                 el.opacity(opacity)
             })
-            .when(!disabled, |el| el.cursor_pointer())
-            .when_some(self.hover_style.filter(|_| !disabled), |el, style| {
+            .when(!looks_disabled, |el| el.cursor_pointer())
+            .when_some(self.hover_style.filter(|_| !looks_disabled), |el, style| {
                 el.hover(style)
             })
             .when_some(tracked.map(|(hover, _, _)| hover), |el, hover| {
@@ -578,39 +596,65 @@ impl Pressable {
                 .when(focusable, |el| {
                     let asked = Rc::new(Cell::new(false));
                     el.key_context(keys::CONTEXT)
-                        .on_action(ask(own.clone(), asked.clone()))
+                        .on_action(ask(own.clone(), asked.clone(), handler.clone()))
                         .on_key_down(activate(own.clone(), asked, handler))
                 })
             });
-        (element, state)
+        (element, state, ring)
     }
-}
-
-/// The focus ring: a `width` spread of `color` around the box.
-fn ring_style(color: gpui::Hsla, width: gpui::Pixels) -> FocusStyle {
-    Box::new(move |s: StyleRefinement| {
-        s.shadow(vec![
-            gpui::BoxShadow::new(px(0.0), px(0.0), color).spread_radius(width),
-        ])
-    })
 }
 
 /// The [`Activate`](keys::Activate) handler of the element focused through `own`: it marks
 /// the press in `asked` for the element's key-down listener ([`activate`]), which sees
 /// whether the key is a repeat, and lets the key go on to it. The mark lasts until the end
 /// of this dispatch. With the focus elsewhere (a control inside) the key just goes on.
+///
+/// While a question shows, which knows of a repeat by itself, the click is here: no key goes on to
+/// what is behind it.
 fn ask(
     own: FocusHandle,
     asked: Rc<Cell<bool>>,
+    handler: ClickHandler,
 ) -> impl Fn(&keys::Activate, &mut Window, &mut App) + 'static {
     move |_, window, cx| {
-        cx.propagate();
-        if own.is_focused(window) {
+        if !own.is_focused(window) {
+            cx.propagate();
+        } else if let Some(repeats) = layers::repeats(window, cx) {
+            if !repeats {
+                handler(&keyboard_click(), window, cx);
+            }
+        } else {
+            cx.propagate();
             asked.set(true);
             let asked = asked.clone();
             cx.defer(move |_| asked.set(false));
         }
     }
+}
+
+/// The [`Activate`](keys::Activate) handler of a control that the framework itself clicks for a key,
+/// such as a checkbox, focused through `own`. While a question shows no key goes on to the framework,
+/// and `does` is done here. At any other time the key goes on.
+pub(crate) fn in_question(
+    own: FocusHandle,
+    does: impl Fn(&mut Window, &mut App) + 'static,
+) -> impl Fn(&keys::Activate, &mut Window, &mut App) + 'static {
+    move |_, window, cx| match layers::repeats(window, cx) {
+        Some(repeats) if own.is_focused(window) => {
+            if !repeats {
+                does(window, cx);
+            }
+        }
+        _ => cx.propagate(),
+    }
+}
+
+/// The click that a key makes.
+fn keyboard_click() -> ClickEvent {
+    ClickEvent::Keyboard(KeyboardClickEvent {
+        button: KeyboardButton::Enter,
+        bounds: gpui::Bounds::default(),
+    })
 }
 
 /// The key-down listener of the element focused through `own`: a key marked by [`ask`] is a
@@ -628,10 +672,6 @@ fn activate(
         if event.is_held {
             return;
         }
-        let click = ClickEvent::Keyboard(KeyboardClickEvent {
-            button: KeyboardButton::Enter,
-            bounds: gpui::Bounds::default(),
-        });
-        handler(&click, window, cx);
+        handler(&keyboard_click(), window, cx);
     }
 }

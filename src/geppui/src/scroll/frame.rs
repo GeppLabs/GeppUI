@@ -26,6 +26,8 @@ pub(crate) struct Frame {
     pub both: bool,
     /// Sized by its content up to this height (a dialog) instead of filling its parent.
     pub max_height: Option<Pixels>,
+    /// Sized by its content, up to the room that is left in the column that it stands in.
+    pub shrinks: bool,
     /// Bars decided from known sizes (vertical, horizontal); otherwise from the last frame.
     pub bars: Option<(bool, bool)>,
     /// A focusable scroller (`tabIndex=0`) that scrolls by keyboard, with its role and name.
@@ -44,6 +46,7 @@ impl Frame {
             auto: false,
             both: false,
             max_height: None,
+            shrinks: false,
             bars: None,
             keyboard: None,
         }
@@ -138,7 +141,10 @@ impl Frame {
                 on_scroll_keys(scroller, &own, target, step, view)
             })
             .when_some(self.max_height, |el, h| el.w_full().max_h(h))
-            .when(self.max_height.is_none(), |el| el.size_full())
+            .when(self.shrinks, |el| el.w_full().min_h_0())
+            .when(self.max_height.is_none() && !self.shrinks, |el| {
+                el.size_full()
+            })
             .pr(covered.width)
             .pb(covered.height);
         let scroller = fill(base, covered);
@@ -146,7 +152,8 @@ impl Frame {
         div()
             .relative()
             .when(fit, |el| el.w_full())
-            .when(!fit, |el| el.size_full())
+            .when(self.shrinks, |el| el.w_full().min_h_0().flex().flex_col())
+            .when(!fit && !self.shrinks, |el| el.size_full())
             .child(scroller)
             .children(automation::bounds_probe(self.id.clone()))
             .children(brings)

@@ -27,6 +27,7 @@ mod registry;
 mod tests;
 #[cfg(test)]
 mod tests_active;
+mod unavailable;
 
 use gpui::{
     Div, Element, InteractiveElement, ParentElement, Role, SharedString, Stateful,
@@ -37,6 +38,9 @@ pub use announce::Announce;
 use announced::Announced;
 #[cfg(any(test, feature = "automation"))]
 pub use registry::{Shown, elements, role_name};
+#[cfg(test)]
+pub(crate) use unavailable::said;
+pub(crate) use unavailable::unavailable;
 
 /// Names an interactive element for assistive technology and view tests.
 pub trait AutomationId: Sized {

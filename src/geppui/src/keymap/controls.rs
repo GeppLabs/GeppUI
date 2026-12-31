@@ -1,6 +1,6 @@
 //! The smaller components' actions, key contexts and default keys: the pressable element
-//! (buttons, menu items, disclosures), the select, the popover (and its menu), the dialog,
-//! the keyboard scroll area, the segmented control and the Board component's keyboard
+//! (buttons, menu items, disclosures), the select, the popover (and its menu), the dialog, the
+//! question, the keyboard scroll area, the segmented control and the Board component's keyboard
 //! chrome. Each submodule is one component.
 use super::Keymap;
 
@@ -138,6 +138,63 @@ pub mod dialog {
             FocusPrevious,
             CONTEXT,
         );
+        k
+    }
+}
+
+/// The question ([`crate::question`](mod@crate::question)): Tab keeps the focus inside, and Escape
+/// gives the answer that gives nothing. The keys of a [`scroll_area`] scroll what does not fit,
+/// unless the control that has the focus does something else with them. While a question shows, a
+/// key reaches what is in it by a binding in this context or in one inside it, and by no other.
+pub mod question {
+    use gpui::actions;
+
+    use super::super::{ANY, Keymap, bind_each};
+    use super::scroll_area::{Bottom, PageDown, PageUp, ScrollDown, ScrollUp, Top};
+
+    /// The key context of a question's panel.
+    pub const CONTEXT: &str = "Question";
+
+    /// The key context around the button of the answer that gives nothing, while the question has
+    /// more to show than fits. Space goes a page on there, and with Shift back. Enter and Escape
+    /// answer.
+    pub const MORE: &str = "QuestionMore";
+
+    actions!(
+        geppui_question,
+        [
+            /// The question's next control, wrapping to its first.
+            FocusNext,
+            /// The question's previous control, wrapping to its last.
+            FocusPrevious,
+            /// The answer that gives nothing, at once.
+            Refuse,
+            /// The key is the system's and goes on to it, such as the one that closes the window.
+            /// Nothing hears this action.
+            Pass,
+        ]
+    );
+
+    /// The question's default keys. Tab with Ctrl does nothing there.
+    pub fn bindings() -> Keymap {
+        let mut k = Keymap::new();
+        bind_each(&mut k, &["", "alt-"], "tab", FocusNext, CONTEXT);
+        let back = ["shift-", "alt-shift-"];
+        bind_each(&mut k, &back, "tab", FocusPrevious, CONTEXT);
+        bind_each(&mut k, &ANY, "escape", Refuse, CONTEXT);
+        bind_each(&mut k, &["alt-"], "f4", Pass, CONTEXT);
+        bind_each(&mut k, &["alt-"], "space", Pass, CONTEXT);
+        let either = ["", "shift-"];
+        bind_each(&mut k, &either, "up", ScrollUp, CONTEXT);
+        bind_each(&mut k, &either, "down", ScrollDown, CONTEXT);
+        bind_each(&mut k, &either, "pageup", PageUp, CONTEXT);
+        bind_each(&mut k, &either, "pagedown", PageDown, CONTEXT);
+        bind_each(&mut k, &either, "home", Top, CONTEXT);
+        bind_each(&mut k, &either, "end", Bottom, CONTEXT);
+        // As deep as the button's own, and after it.
+        let button = format!("{MORE} > {}", super::pressable::CONTEXT);
+        bind_each(&mut k, &[""], "space", PageDown, &button);
+        bind_each(&mut k, &["shift-"], "space", PageUp, &button);
         k
     }
 }
@@ -304,6 +361,7 @@ pub fn bindings() -> Keymap {
     k.extend(select::bindings())
         .extend(popover::bindings())
         .extend(dialog::bindings())
+        .extend(question::bindings())
         .extend(scroll_area::bindings())
         .extend(segmented::bindings())
         .extend(board::bindings());

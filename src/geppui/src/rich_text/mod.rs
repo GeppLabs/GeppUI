@@ -34,6 +34,8 @@ use std::sync::Arc;
 use limits::{BLOCK_MAX, Room, TEXT_MAX, looked_at};
 use lines::{LinePart, Lines};
 
+pub(crate) use characters::{MARK, mark};
+
 mod address;
 mod block;
 mod characters;
@@ -294,7 +296,7 @@ pub fn text_to_copy(text: &str) -> String {
         if !part.rest {
             copy.push('\n');
         }
-        characters::mark(line, code, &mut copy);
+        mark(line, code, &mut copy);
     };
     while let Some((line, part)) = rest.next() {
         add(line, part);

@@ -1,8 +1,8 @@
 //! How code and a table are drawn: the name of the language and the copy above the lines, the bar and the
 //! control that shows the rest below.
 use gpui::{
-    AnyElement, App, Axis, BoxShadow, Div, EntityId, InteractiveElement, IntoElement,
-    ParentElement, Role, SharedString, Styled, Window, div, prelude::FluentBuilder, px,
+    AnyElement, App, Axis, Div, EntityId, IntoElement, ParentElement, Role, SharedString, Styled,
+    Window, div, prelude::FluentBuilder, px,
 };
 
 use super::block::{above, fainter, placed, words};
@@ -15,8 +15,8 @@ use crate::editor::syntax::LineState;
 use crate::focus::ControlFocus;
 use crate::scroll::on_scroll_keys;
 use crate::{
-    Accessible, Announce, AutomationId, FocusRing, Metrics, ScrollbarStyle, Theme, focus, icon,
-    icon_button, labels, metrics, pressable, scrollbar, theme,
+    Accessible, Announce, AutomationId, FocusRing, Metrics, Ring, ScrollbarStyle, Theme, focus,
+    icon, icon_button, labels, metrics, pressable, scrollbar, theme,
 };
 
 /// The height of the line with the language, that of the control that shows the rest, and the space
@@ -175,7 +175,8 @@ impl Shows<'_> {
         let (shown, rows) = code_lines(id.clone(), &source, side, scrolls, window, cx);
         // A press on what does not scroll leaves the keyboard where it is.
         let hears = scrolls || own.is_focused(window);
-        div()
+        let ring = Ring::of(&own, px(2.0), window, cx);
+        let element = div()
             .automation_id(id)
             .accessible(Role::Group, name)
             .accessible_value(shown)
@@ -183,13 +184,12 @@ impl Shows<'_> {
             .w_full()
             .when(lines.is_last, |el| el.pb(m.px(BAR)))
             .when(hears, |el| {
-                let ring = BoxShadow::new(px(0.0), px(0.0), self.t.ring).spread_radius(px(2.0));
-                let el = focus::track(el, &own, window).focus_visible(|el| el.shadow(vec![ring]));
+                let el = focus::track(el, &own, window);
                 on_scroll_keys(el, &own, side.clone(), f32::from(m.px(40.0)), self.view)
             })
             .child(rows)
-            .children(bar)
-            .into_any_element()
+            .children(bar);
+        ring.around(element).into_any_element()
     }
 
     /// The control that shows the rest of the code, or its first lines again.
@@ -205,7 +205,7 @@ impl Shows<'_> {
         };
         let sign = icon("chevron-down", m).size(14.0).color(fainter(&self.t));
         let (text, own, view) = (self.text.clone(), self.lines.clone(), self.view);
-        pressable(id)
+        let (control, _, ring) = pressable(id)
             .focus(Some(own_focus))
             .name(label.clone())
             .expanded(Some(is_open))
@@ -224,8 +224,7 @@ impl Shows<'_> {
                     .child(label)
                     .child(sign.rotate_half_turns(turns)),
             )
-            .build(window, cx)
-            .0
-            .into_any_element()
+            .build(window, cx);
+        ring.around(control).into_any_element()
     }
 }

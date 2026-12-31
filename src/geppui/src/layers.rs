@@ -20,6 +20,10 @@
 //! A layer is open for as long as it is drawn, and the stack is the one of the last frame. An open
 //! layer costs a lookup in a frame that draws it and nothing at rest.
 //!
+//! One layer is above all these whichever opened last, and nothing behind it takes a press or a key:
+//! that of a [`crate::question`](mod@crate::question). A program that asks one puts the root of its
+//! window in a [`ground`].
+//!
 //! What the framework shows over a window by itself is drawn after every layer: its own prompt, a
 //! tooltip and the picture of what is dragged. The view of one of those can hold no layer. The
 //! framework has prepared the layers when it comes to that view, and it panics when it paints one
@@ -34,11 +38,14 @@ use gpui::{App, FocusHandle, Window};
 use crate::per_window::{installed, per_window};
 
 mod element;
+mod guard;
 mod stack;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod tests_components;
+#[cfg(test)]
+mod tests_guard;
 #[cfg(test)]
 mod tests_nested;
 #[cfg(test)]
@@ -51,6 +58,8 @@ mod tests_panel;
 mod tests_tab;
 
 pub use element::{Layer, Panel, layer, panel};
+pub use guard::ground;
+pub(crate) use guard::{claim, ends_key, repeats, set_passes, set_repeats};
 pub use stack::Band;
 
 type Handler = Rc<dyn Fn(&mut Window, &mut App)>;

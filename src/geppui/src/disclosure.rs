@@ -116,7 +116,7 @@ impl RenderOnce for Disclosure {
                 },
             ) as crate::pressable::ClickHandler
         });
-        let (summary, _) = crate::pressable::pressable(self.id.clone())
+        let (summary, _, ring) = crate::pressable::pressable(self.id.clone())
             .role(gpui::Role::DisclosureTriangle)
             .name(self.summary.clone())
             .expanded(Some(open))
@@ -143,7 +143,7 @@ impl RenderOnce for Disclosure {
         div()
             .flex()
             .flex_col()
-            .child(summary)
+            .child(ring.around(summary))
             .when(open, |el| el.children(self.children))
     }
 }

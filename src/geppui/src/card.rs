@@ -13,6 +13,7 @@ use gpui::{
 };
 
 use crate::keymap::controls::pressable::Activate;
+use crate::wait::Wait;
 use crate::{
     Accessible, AutomationId, Button, appearance, css_weight, fonts, metrics, own_order, theme,
 };
@@ -77,14 +78,14 @@ impl Card {
 fn buttons(id: &str, window: &mut Window, cx: &mut App) -> Div {
     let key = ElementId::Name(format!("{id}::since").into());
     let since = window.use_keyed_state(key, cx, |_, _| {
-        Rc::new(Cell::new(None::<(f64, Bounds<Pixels>)>))
+        Rc::new(Cell::new(None::<(Wait, Bounds<Pixels>)>))
     });
     let since = since.read(cx).clone();
     let too_early = {
         let since = since.clone();
         move |cx: &App| {
             let clock = appearance(cx).clock;
-            let is_long = |(since, _)| clock.now() - since >= TAKES_AFTER;
+            let is_long = |(wait, _): (Wait, _)| wait.is_over(clock.now());
             !clock.frozen() && !since.get().is_some_and(is_long)
         }
     };
@@ -93,7 +94,8 @@ fn buttons(id: &str, window: &mut Window, cx: &mut App) -> Div {
         move |bounds, window, cx| {
             let is_seen = bounds.intersects(&window.content_mask().bounds);
             let here = since.get().filter(|(_, place)| *place == bounds);
-            let first = here.unwrap_or_else(|| (appearance(cx).clock.now(), bounds));
+            let new = || Wait::new(appearance(cx).clock.now(), TAKES_AFTER);
+            let first = here.unwrap_or_else(|| (new(), bounds));
             since.set(is_seen.then_some(first));
         },
         |_, (), _, _| {},

@@ -22,10 +22,18 @@ impl Band {
     /// The open list of a control, such as a select's.
     pub const LIST: Self = Self::new(40);
 
-    /// The band at `height`. Those from 200 are reserved for a layer that nothing else may cover,
-    /// which these libraries do not have yet: a program that takes one has to change when they do.
+    /// A question that nothing else may cover ([`crate::question`](mod@crate::question)). It is no
+    /// program's to take.
+    pub(crate) const GUARD: Self = Self(200);
+
+    /// The band at `height`, at most 199: only a [`crate::question`](mod@crate::question) is above
+    /// that.
     pub const fn new(height: u8) -> Self {
-        Self(height)
+        if height < Self::GUARD.0 {
+            Self(height)
+        } else {
+            Self(Self::GUARD.0 - 1)
+        }
     }
 }
 
@@ -130,11 +138,13 @@ impl<H, F> Stack<H, F> {
     /// - A layer opened in `owner` is above all that is open in the window's own layer around the
     ///   two, `owner` with it, and below the next layer of the window's own. 255 fit, counted in
     ///   the same way.
+    /// - One of [`Band::GUARD`] is above all others, whichever it opened in.
     ///
     /// The ones after the last place share it, where the framework draws them in the order of the
     /// tree.
     pub(super) fn open(&mut self, id: SharedString, band: Band, owner: Option<u64>) -> u64 {
-        let around = owner.and_then(|owner| self.entry(owner));
+        let around = owner.filter(|_| band != Band::GUARD);
+        let around = around.and_then(|owner| self.entry(owner));
         let priority = match around.map(|owner| owner.priority) {
             Some(owner) => {
                 let last = owner | NESTED;
@@ -266,6 +276,20 @@ impl<H, F> Stack<H, F> {
             || self
                 .owner(entry)
                 .is_some_and(|owner| self.is_in(owner, key))
+    }
+
+    /// Whether the layer `key` is the guard, or opened in it at any depth.
+    pub(super) fn is_guarded(&self, key: u64) -> bool {
+        self.entry(key).is_some_and(|entry| {
+            let owner = || entry.owner.is_some_and(|owner| self.is_guarded(owner));
+            entry.band == Band::GUARD || owner()
+        })
+    }
+
+    /// Whether the guard is open and the layer `key`, or what stands in none, is behind it.
+    pub(super) fn is_behind_guard(&self, key: Option<u64>) -> bool {
+        let mut open = self.entries.iter();
+        open.any(|entry| entry.band == Band::GUARD) && !key.is_some_and(|key| self.is_guarded(key))
     }
 
     /// What the innermost exclusive layer said.

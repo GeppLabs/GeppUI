@@ -1,5 +1,5 @@
 //! The elements of a layer: the layer, and the panel in it.
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gpui::{
@@ -7,7 +7,8 @@ use gpui::{
     InspectorElementId, IntoElement, LayoutId, MouseDownEvent, Pixels, SharedString, Window,
 };
 
-use super::{Band, Handler, Says, Stack, stack_of};
+use super::guard::Veil;
+use super::{Band, Handler, Says, Stack, look, stack_of};
 
 /// An element above the rest of its window; build it with [`layer`].
 pub struct Layer {
@@ -15,6 +16,8 @@ pub struct Layer {
     band: Band,
     /// The child, until it is handed over to be drawn after the rest of the window.
     child: Option<AnyElement>,
+    /// Whether the layer is not of the guard ([`Veil::outside`]).
+    outside: Rc<Cell<bool>>,
     says: Says,
 }
 
@@ -31,9 +34,12 @@ pub struct Layer {
 /// element share a place there. With two bands they take it from each other at every frame, and the
 /// window never rests: give each an id of its own.
 pub fn layer(id: impl Into<SharedString>, band: Band, child: impl IntoElement) -> Layer {
+    let id = id.into();
+    let child = Veil::new(id.clone(), child);
     Layer {
-        id: id.into(),
+        id,
         band,
+        outside: child.outside.clone(),
         child: Some(child.into_any_element()),
         says: Says::default(),
     }
@@ -150,6 +156,7 @@ impl Element for Layer {
                 (place.key, place)
             })
         });
+        self.outside.set(!stack.borrow().is_guarded(key));
         let turn = Turn {
             child: Some(child),
             layout: *layout,
@@ -331,7 +338,8 @@ pub fn panel(child: impl IntoElement) -> Panel {
 
 impl Panel {
     /// What a press outside does. A press in the panel of a layer that opened in this one is not
-    /// outside: the option of a list that reaches past the edge of the dialog it is in.
+    /// outside: the option of a list that reaches past the edge of the dialog it is in. While a
+    /// [`crate::question`](mod@crate::question) shows, no press is outside a layer behind it.
     pub fn on_press_outside(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.outside = Some(Rc::new(handler));
         self
@@ -399,6 +407,10 @@ impl Element for Panel {
             let layer = self.layer.take();
             window.on_mouse_event(move |press: &MouseDownEvent, phase, window, cx| {
                 if phase != DispatchPhase::Capture || window.has_active_prompt() {
+                    return;
+                }
+                let own = layer.as_ref().map(|(_, key)| *key);
+                if look(window, cx, |stack| stack.is_behind_guard(own)) == Some(true) {
                     return;
                 }
                 let at = press.position;

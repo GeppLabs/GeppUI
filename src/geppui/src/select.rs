@@ -24,15 +24,17 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, ElementId, Entity, Hsla, InteractiveElement, IntoElement, ParentElement, RenderOnce, Role,
-    ScrollStrategy, SharedString, StatefulInteractiveElement, Styled, UniformListScrollHandle,
-    Window, div, prelude::FluentBuilder,
+    App, ElementId, Entity, Hsla, InteractiveElement, IntoElement, KeyContext, ParentElement,
+    RenderOnce, Role, ScrollStrategy, SharedString, StatefulInteractiveElement, Styled,
+    UniformListScrollHandle, Window, div, prelude::FluentBuilder,
 };
 
-use crate::controls::ring;
 use crate::focus::{self, ControlFocus};
-use crate::keymap::controls::select as select_keys;
-use crate::{Accessible, AnchorHandle, AutomationId, anchor_probe, css_weight, icon, metrics};
+use crate::keymap::controls::{pressable, select as select_keys};
+use crate::pressable::in_question;
+use crate::{
+    Accessible, AnchorHandle, AutomationId, Ring, anchor_probe, css_weight, icon, metrics,
+};
 
 mod list;
 
@@ -311,7 +313,9 @@ impl RenderOnce for Select {
         let focus = focus::control(&self.id, self.focus.clone(), window, cx);
         let list = open.then(|| list::list(&choices, &state, &anchor, self.caption, window, cx));
         let press = (state.clone(), choices.clone());
-        div()
+        let by_key = press.clone();
+        let ring = Ring::of(&focus, m.px(2.0), window, cx).enabled(!self.disabled);
+        let control = div()
             .automation_id(self.id.clone())
             .accessible_role(Role::ComboBox)
             .when_some(self.label.clone(), |el, label| el.accessible_name(label))
@@ -322,8 +326,10 @@ impl RenderOnce for Select {
             })
             .when(!self.disabled, |el| {
                 focus::track(el, &focus, window)
-                    .focus_visible(move |s| s.shadow(vec![ring(t.ring, m, 0.0)]))
-                    .key_context(select_keys::CONTEXT)
+                    .key_context(contexts())
+                    .on_action(in_question(focus.clone(), move |window, cx| {
+                        pressed(true, &by_key.0, &by_key.1, window, cx);
+                    }))
                     .on_action(moves::<select_keys::Next>(&state, &choices, Choices::after))
                     .on_action(moves::<select_keys::Previous>(
                         &state,
@@ -374,8 +380,17 @@ impl RenderOnce for Select {
             .child(anchor_probe(&anchor))
             .child(div().flex_1().min_w_0().truncate().child(current))
             .child(icon("chevron-down", m).size(12.0).color(t.text_muted))
-            .children(list)
+            .children(list);
+        ring.around(control)
     }
+}
+
+/// The key contexts of the control: its own, and that of what Enter and Space press.
+fn contexts() -> KeyContext {
+    let mut contexts = KeyContext::default();
+    contexts.add(select_keys::CONTEXT);
+    contexts.add(pressable::CONTEXT);
+    contexts
 }
 
 /// A press on the control, or Enter or Space in it: opens the list or closes it. Enter in an open

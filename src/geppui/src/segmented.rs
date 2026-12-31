@@ -26,7 +26,7 @@ use gpui::{
 use crate::focus::{self, ControlFocus};
 use crate::keymap::controls::segmented as segmented_keys;
 use crate::{
-    Accessible, AutomationId, appearance,
+    Accessible, AutomationId, Ring, appearance,
     button::{hover_listener, hover_state, toggled},
     css_weight, icon, metrics,
     motion::{self, Transition},
@@ -400,7 +400,6 @@ impl RenderOnce for SegmentedControl {
             .iter()
             .map(|s| focus::control(&s.id, s.focus.clone(), window, cx))
             .collect();
-        let ring = t.ring;
         let line = (LABEL_SIZE * 1.33).round();
         let mut buttons = Vec::with_capacity(self.segments.len());
         for (i, seg) in self.segments.iter().enumerate() {
@@ -412,40 +411,33 @@ impl RenderOnce for SegmentedControl {
             let name = seg.name.clone().unwrap_or_else(|| seg.label.clone());
             let color = if hovered { t.text } else { t.text_muted };
             let handler = self.on_select.clone().filter(|_| !off);
-            buttons.push(
-                div()
-                    .automation_id(seg.id.clone())
-                    .accessible_role(gpui::Role::Button)
-                    .when(off, |el| focus::takes_press(el.accessible_disabled()))
-                    .accessible_name(name.clone())
-                    .accessible_toggled(toggled(pressed == Some(i)))
-                    .when(!off, |el| focus::track(el, &own[i], window))
-                    .focus_visible(move |s| {
-                        s.shadow(vec![
-                            gpui::BoxShadow::new(gpui::px(0.0), gpui::px(0.0), ring)
-                                .spread_radius(gpui::px(2.0)),
-                        ])
-                    })
-                    .absolute()
-                    .left(m.px(x))
-                    .top(m.px(TRACK_PADDING))
-                    .w(m.px(w))
-                    .h(m.px(SEGMENT_HEIGHT))
-                    .rounded(m.px(7.0))
-                    .when(hovered, |el| el.bg(t.chrome_hover))
-                    .when(!off, |el| el.cursor_pointer())
-                    .when(seg.disabled && !self.disabled, |el| el.opacity(DIMMED))
-                    .on_hover(hover_listener(hover.clone()))
-                    .on_any_mouse_down(crate::button::press_listener(hover))
-                    .when(!quiet && !off, |el| {
-                        el.tooltip(tooltip(name, self.caption(seg)))
-                    })
-                    .when_some(handler, |el, handler| {
-                        el.on_click(move |_, window, cx| handler(i, window, cx))
-                    })
-                    .child(seg.content(color, m))
-                    .into_any_element(),
-            );
+            let ring = Ring::of(&own[i], gpui::px(2.0), window, cx).enabled(!off);
+            let segment = div()
+                .automation_id(seg.id.clone())
+                .accessible_role(gpui::Role::Button)
+                .when(off, |el| focus::takes_press(el.accessible_disabled()))
+                .accessible_name(name.clone())
+                .accessible_toggled(toggled(pressed == Some(i)))
+                .when(!off, |el| focus::track(el, &own[i], window))
+                .absolute()
+                .left(m.px(x))
+                .top(m.px(TRACK_PADDING))
+                .w(m.px(w))
+                .h(m.px(SEGMENT_HEIGHT))
+                .rounded(m.px(7.0))
+                .when(hovered, |el| el.bg(t.chrome_hover))
+                .when(!off, |el| el.cursor_pointer())
+                .when(seg.disabled && !self.disabled, |el| el.opacity(DIMMED))
+                .on_hover(hover_listener(hover.clone()))
+                .on_any_mouse_down(crate::button::press_listener(hover))
+                .when(!quiet && !off, |el| {
+                    el.tooltip(tooltip(name, self.caption(seg)))
+                })
+                .when_some(handler, |el, handler| {
+                    el.on_click(move |_, window, cx| handler(i, window, cx))
+                })
+                .child(seg.content(color, m));
+            buttons.push(ring.around(segment).into_any_element());
         }
         // The pill over the labels, with the accent copy of every label shifted back by the
         // pill's own offset: the copies stay on the real labels and only show inside it.

@@ -15,7 +15,7 @@ pub use crate::pressable::{
 };
 #[cfg(any(test, feature = "test-support", feature = "automation"))]
 pub use crate::pressable::{probe_hover, probed_hover};
-use crate::{css_weight, icon, metrics};
+use crate::{Ring, css_weight, icon, metrics};
 
 /// A host element with a `title`-like tooltip: hidden after a press, or while a drag passes
 /// over it, until the pointer leaves (see [`IconButton`]). The element must not set its own
@@ -26,6 +26,7 @@ pub struct Titled {
     key: SharedString,
     text: Option<SharedString>,
     still: bool,
+    ring: Ring,
 }
 
 /// Wraps `element` with the tooltip `text` (none: the element is returned unchanged).
@@ -39,6 +40,7 @@ pub fn titled(
         key: key.into(),
         text,
         still: false,
+        ring: Ring::default(),
     }
 }
 
@@ -50,12 +52,18 @@ impl Titled {
         self.still = true;
         self
     }
+
+    /// The focus ring of the element, which shows none by itself ([`Ring::of`]).
+    pub fn ring(mut self, ring: Ring) -> Self {
+        self.ring = ring;
+        self
+    }
 }
 
 impl RenderOnce for Titled {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let Some(text) = self.text.filter(|t| !t.is_empty()) else {
-            return self.element;
+            return self.ring.around(self.element);
         };
         let (state, _, _) = hover_state(&self.key, window, cx);
         let quiet = state.read(cx).pressed;
@@ -67,11 +75,12 @@ impl RenderOnce for Titled {
             ))
             .on_any_mouse_down(press_listener(state.clone()))
             .on_mouse_move(drag_over_listener(state));
-        if quiet {
+        let element = if quiet {
             element
         } else {
             element.tooltip(tooltip(text, None))
-        }
+        };
+        self.ring.around(element)
     }
 }
 
@@ -224,7 +233,7 @@ impl RenderOnce for IconButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = crate::theme(cx);
         let m = metrics(window, cx);
-        let (element, state) = pressable(self.id.clone())
+        let (element, state, ring) = pressable(self.id.clone())
             .name_opt(self.label.clone())
             .tooltip(self.label.clone())
             .tooltip_caption(self.tooltip_caption.clone())
@@ -256,7 +265,7 @@ impl RenderOnce for IconButton {
         } else {
             1.0 + 0.1 * progress
         };
-        element
+        let element = element
             .flex()
             .flex_none()
             .items_center()
@@ -276,7 +285,8 @@ impl RenderOnce for IconButton {
                     .color(fg)
                     .scale(scale)
                     .rotate_half_turns(self.rotation),
-            )
+            );
+        ring.around(element)
     }
 }
 
@@ -493,7 +503,7 @@ impl RenderOnce for Button {
             .clone()
             .or(self.label.clone())
             .or(self.tooltip.clone());
-        let (element, state) = pressable(self.id.clone())
+        let (element, state, ring) = pressable(self.id.clone())
             .name_opt(name)
             .description(self.description.clone())
             .tooltip(self.tooltip.clone())
@@ -508,8 +518,7 @@ impl RenderOnce for Button {
         let (hovered, progress) = (state.hovered && !self.disabled, state.progress);
         let pressed = self.pressed == Some(true);
         let inherited = self.foreground.unwrap_or(t.text);
-        let mut icon_color = None;
-        let mut ring = None;
+        let (mut icon_color, mut inset) = (None, None);
         let (bg, border, fg) = if self.plain {
             (None, None, inherited)
         } else if self.primary {
@@ -531,7 +540,7 @@ impl RenderOnce for Button {
             )
         } else {
             if pressed {
-                ring = Some(t.accent);
+                inset = Some(t.accent);
             }
             (
                 Some(if hovered { t.control_hover } else { t.surface }),
@@ -541,7 +550,7 @@ impl RenderOnce for Button {
         };
         let scale = 1.0 + 0.1 * progress;
         let line = (self.text_size * 1.33).round();
-        element
+        let element = element
             .flex()
             .flex_none()
             .items_center()
@@ -563,8 +572,8 @@ impl RenderOnce for Button {
             .line_height(m.px(line))
             .font_weight(css_weight(self.weight))
             .whitespace_nowrap()
-            // The inset ring sits inside the border, out of the flex flow.
-            .when_some(ring, |el, color| {
+            // The inset line of a pressed one sits inside the border, out of the flex flow.
+            .when_some(inset, |el, color| {
                 el.relative().child(
                     div()
                         .absolute()
@@ -594,7 +603,8 @@ impl RenderOnce for Button {
                 } else {
                     el.child(label)
                 }
-            })
+            });
+        ring.around(element)
     }
 }
 

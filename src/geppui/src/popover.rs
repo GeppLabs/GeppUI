@@ -549,7 +549,7 @@ impl RenderOnce for MenuItem {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = crate::theme(cx);
         let m = metrics(window, cx);
-        let (element, state) = crate::pressable::pressable(self.id.clone())
+        let (element, state, _) = crate::pressable::pressable(self.id.clone())
             .role(gpui::Role::MenuItem)
             .name(self.aria.clone().unwrap_or_else(|| self.label.clone()))
             .disabled(self.disabled)

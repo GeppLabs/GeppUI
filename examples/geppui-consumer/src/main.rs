@@ -2,11 +2,11 @@
 //! themes and the host's own ([`setup`]), GeppUI's texts in the host's language, a text field
 //! whose select-all key the host rebound, buttons, badges, a row of the hints that fit, a
 //! popover, a dialog, a view with a field and a list that opens as a modal and comes back
-//! ([`items`]), an interruptible transition, a segmented control with a sliding indicator, and a
-//! widget board with a free area and a vertical stack (drag, resize, transfer with refusals,
-//! undo/redo, keyboard move, edit mode switched on and off, and announcements of each completed
-//! gesture in the host's language). A second window shows a virtual list of 100,000 rows, a tree of
-//! 1,000 folders and a flow of 5,000 notes ([`lists`]).
+//! ([`items`]), a question that a person has to mean ([`sharing`]), an interruptible transition, a
+//! segmented control with a sliding indicator, and a widget board with a free area and a vertical
+//! stack (drag, resize, transfer with refusals, undo/redo, keyboard move, edit mode switched on and
+//! off, and announcements of each completed gesture in the host's language). A second window shows a
+//! virtual list of 100,000 rows, a tree of 1,000 folders and a flow of 5,000 notes ([`lists`]).
 #![forbid(unsafe_code)]
 
 use std::rc::Rc;
@@ -15,10 +15,11 @@ mod board;
 mod items;
 mod lists;
 mod setup;
+mod sharing;
 #[cfg(all(test, target_os = "windows"))]
 mod tests_texts;
 
-use board::{Kind, Model, Zone, refusal_text};
+use board::{Kind, Model, Zone, announce, refusal_text};
 use geppui::{
     AnchorHandle, Dialog, GeppuiAssets, Metrics, Rect, Segment, TextField, Transition,
     anchor_probe, badge, button, dialog, fitting_row, icon_button, menu_item,
@@ -28,8 +29,8 @@ use geppui::{
 };
 use geppui_board_view::board::{Direction, Gesture, Widget};
 use geppui_board_view::{
-    Announcement, AreaView, BoardEvent, BoardIds, BoardModel, BoardView, Chrome, Grip, KeyInput,
-    KeyboardChrome, Press, Scene, Shown, WidgetContent,
+    AreaView, BoardEvent, BoardIds, BoardModel, BoardView, Chrome, Grip, KeyInput, KeyboardChrome,
+    Press, Scene, Shown, WidgetContent,
 };
 use gpui::{
     AnyElement, App, AppContext, Bounds as WindowRect, Context, Entity, FocusHandle,
@@ -38,6 +39,7 @@ use gpui::{
     Styled, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowOptions, div, point,
     prelude::FluentBuilder, px, size,
 };
+use sharing::Sharing;
 
 // ---- the demo window ----------------------------------------------------------------------
 
@@ -54,6 +56,7 @@ struct Demo {
     /// The segmented control's selection.
     view_mode: usize,
     items: View,
+    sharing: Entity<Sharing>,
     focus: FocusHandle,
     model: Model,
     view: BoardView<Zone>,
@@ -275,23 +278,6 @@ impl WidgetContent<Zone> for Cards<'_> {
     }
 }
 
-/// The demo's sentence about a completed gesture.
-fn announce(a: &Announcement<Zone>, title: &str) -> String {
-    match a {
-        Announcement::Moved { rect, .. } => {
-            format!("{title} foi para {:.0}, {:.0}.", rect.x, rect.y)
-        }
-        Announcement::Resized { rect, .. } => {
-            format!("{title} agora mede {:.0} por {:.0}.", rect.w, rect.h)
-        }
-        Announcement::Transferred { area, .. } => format!("{title} foi para {}.", area.label()),
-        Announcement::Added { area, .. } => format!("{title} entrou em {}.", area.label()),
-        Announcement::Dropped { .. } => format!("{title} foi colocado."),
-        Announcement::Cancelled { .. } => format!("{title}: gesto cancelado."),
-        Announcement::Refused { .. } => format!("{title} ficou onde estava."),
-    }
-}
-
 impl Render for Demo {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         geppui::focus::keep(&self.focus, window, cx);
@@ -419,7 +405,8 @@ impl Render for Demo {
                         .bg(t.accent),
                 ),
             )
-            .child(items::area(&self.items, m, &t));
+            .child(items::area(&self.items, m, &t))
+            .child(self.sharing.clone());
 
         // The board: the toolbar, each area's container with its frames, and the overlays.
         let busy = self.view.busy();
@@ -584,7 +571,7 @@ impl Render for Demo {
         layers.extend(overlays.under);
         layers.extend(overlays.over);
 
-        div()
+        let root = div()
             .id("root")
             .relative()
             .size_full()
@@ -678,7 +665,9 @@ impl Render for Demo {
                 )
             })
             .when(self.dialog, |el| el.child(self.demo_dialog(cx)))
-            .child(items::large(&self.items))
+            .child(items::large(&self.items));
+        // Assistive technology does not find it while the question shows.
+        geppui::layers::ground(root)
     }
 }
 
@@ -824,6 +813,7 @@ fn main() {
                             slide: Transition::new(0.0),
                             view_mode: 0,
                             items: items::view(cx),
+                            sharing: cx.new(|_| Sharing::default()),
                             focus,
                             model: Model::new(),
                             view: BoardView::new("board", Zone::ALL),

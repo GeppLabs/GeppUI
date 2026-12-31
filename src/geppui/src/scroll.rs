@@ -84,6 +84,9 @@ pub enum ScrollKey {
     Bottom,
 }
 
+/// How much of what is in view a page goes on by: some of it stays.
+pub(crate) const PAGE: f32 = 0.875;
+
 /// Keyboard scrolling of a focused scroller: a step moves `step` pixels, a page 87.5% of
 /// the viewport, the ends go to the ends. Returns the new offset (`ScrollHandle` offsets
 /// are zero or negative).
@@ -94,7 +97,7 @@ pub fn keyboard_offset(
     viewport: (f32, f32),
     step: f32,
 ) -> (f32, f32) {
-    let page = (viewport.1 * 0.875).max(1.0);
+    let page = (viewport.1 * PAGE).max(1.0);
     let (x, y) = offset;
     let next = match key {
         ScrollKey::Up => (x, y + step),
@@ -131,6 +134,11 @@ impl ScrollArea {
     /// pixels already scaled) and scrolls beyond it, as a `max-height` box does.
     pub fn max_height(mut self, height: Pixels) -> Self {
         self.frame.max_height = Some(height);
+        self
+    }
+    /// Takes its content's height, up to the room that is left in the column that it stands in.
+    pub(crate) fn shrinks(mut self) -> Self {
+        self.frame.shrinks = true;
         self
     }
     /// The thin platform scrollbar (widget contents).

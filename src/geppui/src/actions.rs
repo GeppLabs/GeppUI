@@ -111,7 +111,7 @@ impl RenderOnce for TextAction {
             t.text_muted
         };
         let pressed = self.pressed;
-        let (element, _) = pressable(self.id.clone())
+        let (element, _, ring) = pressable(self.id.clone())
             .name(self.aria.clone().unwrap_or_else(|| self.label.clone()))
             .disabled(self.disabled)
             .focus(self.focus.clone())
@@ -122,7 +122,7 @@ impl RenderOnce for TextAction {
             })
             .click_handler(self.on_click.clone())
             .build(window, cx);
-        element
+        let element = element
             .flex()
             .flex_none()
             .items_center()
@@ -142,7 +142,8 @@ impl RenderOnce for TextAction {
             .child(self.label.clone())
             .when_some(self.trailing.clone(), |el, name| {
                 el.child(icon(&name, m).size(13.0).color(color))
-            })
+            });
+        ring.around(element)
     }
 }
 
@@ -166,6 +167,8 @@ pub struct DialogButton {
     label: SharedString,
     kind: DialogButtonKind,
     disabled: bool,
+    waits: bool,
+    description: Option<SharedString>,
     shrink: bool,
     on_click: Option<ClickHandler>,
     focus: Option<ControlFocus>,
@@ -182,6 +185,8 @@ pub fn dialog_button(
         label: label.into(),
         kind,
         disabled: false,
+        waits: false,
+        description: None,
         shrink: false,
         on_click: None,
         focus: None,
@@ -192,6 +197,16 @@ impl DialogButton {
     /// Whether the button is disabled: dimmed, not focusable and not clickable.
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+    /// Whether the button does nothing yet, with the look of a disabled one and the focus of any.
+    pub(crate) fn waits(mut self, waits: bool) -> Self {
+        self.waits = waits;
+        self
+    }
+    /// What assistive technology says after the label, when there is something: why it waits.
+    pub(crate) fn description(mut self, description: Option<SharedString>) -> Self {
+        self.description = description;
         self
     }
     /// A full action row shrinks the button and wraps its label (`flex: 0 1 auto`), as
@@ -243,15 +258,17 @@ impl RenderOnce for DialogButton {
                 (gpui::white(), t.destructive, t.destructive, dim)
             }
         };
-        let (element, _) = pressable(self.id.clone())
+        let (element, _, ring) = pressable(self.id.clone())
             .name(self.label.clone())
             .disabled(self.disabled)
+            .waits(self.waits)
+            .description(self.description.clone())
             .focus(self.focus.clone())
             .ring(FocusRing::Scaled(2.0))
             .hover_style(move |s| s.bg(hover))
             .click_handler(self.on_click.clone())
             .build(window, cx);
-        element
+        let element = element
             .flex()
             .when(!self.shrink, |el| el.flex_none().whitespace_nowrap())
             .when(self.shrink, |el| el.flex_shrink_1().min_w_0().text_center())
@@ -268,6 +285,7 @@ impl RenderOnce for DialogButton {
             .text_size(m.px(12.0))
             .line_height(m.px(18.0))
             .font_weight(css_weight(600.0))
-            .child(self.label.clone())
+            .child(self.label.clone());
+        ring.around(element)
     }
 }

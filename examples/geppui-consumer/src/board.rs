@@ -5,7 +5,7 @@ use geppui_board_view::board::{
     Area, Arrangement, Board, Bounds, Direction, Document, Gesture, Inset, Pickup, Placement,
     Pointer, Refusal, ScrollAxis, Size, Status, Transaction, Widget,
 };
-use geppui_board_view::{BoardModel, Preview, WidgetFrame, geometry};
+use geppui_board_view::{Announcement, BoardModel, Preview, WidgetFrame, geometry};
 
 /// The demo's areas.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -267,5 +267,22 @@ pub(crate) fn refusal_text(r: &Refusal, zone: Option<Zone>) -> String {
         Refusal::TooSmall => "A área é menor que o mínimo deste widget.".to_owned(),
         Refusal::Blocked(_) => "Sem espaço para este widget.".to_owned(),
         Refusal::Invalid | Refusal::UnknownArea => "Gesto recusado.".to_owned(),
+    }
+}
+
+/// The demo's sentence about a completed gesture.
+pub(crate) fn announce(a: &Announcement<Zone>, title: &str) -> String {
+    match a {
+        Announcement::Moved { rect, .. } => {
+            format!("{title} foi para {:.0}, {:.0}.", rect.x, rect.y)
+        }
+        Announcement::Resized { rect, .. } => {
+            format!("{title} agora mede {:.0} por {:.0}.", rect.w, rect.h)
+        }
+        Announcement::Transferred { area, .. } => format!("{title} foi para {}.", area.label()),
+        Announcement::Added { area, .. } => format!("{title} entrou em {}.", area.label()),
+        Announcement::Dropped { .. } => format!("{title} foi colocado."),
+        Announcement::Cancelled { .. } => format!("{title}: gesto cancelado."),
+        Announcement::Refused { .. } => format!("{title} ficou onde estava."),
     }
 }
