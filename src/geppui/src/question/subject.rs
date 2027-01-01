@@ -5,6 +5,7 @@ use gpui::SharedString;
 
 use crate::editor::words::{document_pictures, turns};
 use crate::rich_text::{MARK, mark};
+use crate::signs::joiner;
 
 /// What parts a path. A name has no parts.
 const PARTS: &[char] = &['/', '\\'];
@@ -21,7 +22,8 @@ pub(super) fn shown_place(place: SharedString) -> SharedString {
 
 /// `text` with a mark for each character of it that a person cannot see, would take for a space that
 /// it is not, or that covers what is beside it: first by the rule of a formatted text, then by that of
-/// a document, which knows more blanks. A space is one where it would not be seen or counted: beside
+/// a document, which knows more blanks. Each [`joiner`] is one, also where it has a use: where the font
+/// does nothing with it, nobody sees it. A space is one where it would not be seen or counted: beside
 /// another one, or where one of the `parts` or the text begins or ends. It is one character for one.
 fn marked(text: SharedString, parts: &[char]) -> SharedString {
     if text.bytes().all(|byte| (b'!'..=b'~').contains(&byte)) {
@@ -37,7 +39,7 @@ fn marked(text: SharedString, parts: &[char]) -> SharedString {
     while let Some((at, c)) = letters.next() {
         let after = letters.peek().map(|(_, after)| *after);
         let is_lost = c == ' ' && (is_end(before) || is_end(after));
-        let is_marked = is_lost || picture(at, c).is_some();
+        let is_marked = is_lost || joiner(c) || picture(at, c).is_some();
         shown.push(if is_marked { MARK } else { c });
         before = Some(c);
     }

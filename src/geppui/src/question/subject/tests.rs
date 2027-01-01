@@ -68,9 +68,30 @@ fn what_joins_nothing_is_a_mark() {
 #[test]
 fn too_many_marks_over_a_letter_stand_beside_it() {
     let over = |times: usize| "\u{301}".repeat(times);
-    is(&format!("a{}b", over(3)), &format!("a{}b", over(3)));
-    let more = format!("a{}{}b", over(3), "\u{fffd}".repeat(4));
+    is(&format!("a{}b", over(4)), &format!("a{}b", over(4)));
+    let more = format!("a{}{}b", over(4), "\u{fffd}".repeat(3));
     is(&format!("a{}b", over(7)), &more);
+}
+
+/// A font that does nothing with it draws two names alike: a word that is parted, a family, a letter or a
+/// heart that has more than one look, a flag.
+#[test]
+fn what_joins_or_chooses_a_look_is_a_mark_where_it_has_a_use_too() {
+    is(
+        "\u{645}\u{6cc}\u{200c}\u{62e}",
+        "\u{645}\u{6cc}\u{fffd}\u{62e}",
+    );
+    let family = "\u{1f469}\u{fffd}\u{1f469}\u{fffd}\u{1f467}";
+    is(&family.replace('\u{fffd}', "\u{200d}"), family);
+    // Also at the end, where in a text that grows its letter may still come.
+    is("\u{6cc}\u{200c}", "\u{6cc}\u{fffd}");
+    is("\u{2764}\u{fe0f}", "\u{2764}\u{fffd}");
+    is("1\u{fe0f}\u{20e3}", "1\u{fffd}\u{20e3}");
+    is("\u{845b}\u{e0100}\u{57ce}", "\u{845b}\u{fffd}\u{57ce}");
+    is("\u{8fbb}\u{fe00}", "\u{8fbb}\u{fffd}");
+    let england = "\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}";
+    let marks = "\u{fffd}".repeat(6);
+    is(&format!("\u{1f3f4}{england}"), &format!("\u{1f3f4}{marks}"));
 }
 
 /// Spaces that nobody would see, or count.
@@ -176,11 +197,7 @@ fn a_name_is_as_it_is_written() {
         "my app",
         "/home/ana/anotações",
         "\u{5d0}\u{5d1}",
-        // A Persian word that has to be parted, a family of three, a heart in its colour, and the
-        // wide space of a Japanese name.
-        "\u{645}\u{6cc}\u{200c}\u{62e}",
-        "\u{1f469}\u{200d}\u{1f469}\u{200d}\u{1f467}",
-        "\u{2764}\u{fe0f}",
+        // The wide space of a Japanese name.
         "\u{8cc7}\u{3000}\u{6599}",
     ] {
         is(own, own);

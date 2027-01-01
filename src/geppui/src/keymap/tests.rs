@@ -15,7 +15,10 @@ fn the_defaults_install_and_rebinding_keeps_the_contexts(cx: &mut TestAppContext
     assert_eq!(cx.update(|cx| defaults.install(cx)), Ok(()));
     let mut keymap = defaults.clone();
     let replaced = keymap.rebind(&text_field::SelectAll, "ctrl-q");
-    assert_eq!(replaced, 2, "ctrl-a and ctrl-shift-a");
+    assert_eq!(
+        replaced, 4,
+        "ctrl-a and ctrl-shift-a in the two text fields"
+    );
     let select_all: Vec<_> = keymap
         .bindings()
         .iter()
@@ -24,7 +27,8 @@ fn the_defaults_install_and_rebinding_keeps_the_contexts(cx: &mut TestAppContext
         .collect();
     assert_eq!(
         select_all,
-        [("ctrl-q".to_owned(), Some(text_field::CONTEXT.to_owned()))]
+        [text_field::CONTEXT, text_area::CONTEXT]
+            .map(|context| ("ctrl-q".to_owned(), Some(context.to_owned())))
     );
     assert_eq!(keymap.unbind("ctrl-q", Some(text_field::CONTEXT)), 1);
     let mut broken = Keymap::new();

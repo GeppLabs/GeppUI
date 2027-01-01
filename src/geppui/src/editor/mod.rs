@@ -68,7 +68,7 @@ pub mod buffer;
 #[allow(missing_docs)]
 pub mod column;
 #[allow(missing_docs)]
-mod commands;
+pub(crate) mod commands;
 #[allow(missing_docs)]
 pub mod find;
 #[allow(missing_docs)]

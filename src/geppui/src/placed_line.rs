@@ -19,7 +19,7 @@ use crate::editor::words::turns;
 const APART: Pixels = px(0.01);
 
 /// A shaped line of text, and the places of its characters.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct PlacedLine {
     line: ShapedLine,
     /// In the order of the text; empty when nothing in the line goes from the right to the left.

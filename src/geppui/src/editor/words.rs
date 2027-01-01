@@ -3,6 +3,8 @@
 //! Columns here are byte offsets inside one line.
 use std::cell::LazyCell;
 
+use crate::signs;
+
 /// The default word separators.
 pub const WORD_SEPARATORS: &str = "`~!@#$%^&*()-=+[{]}\\|;:'\",.<>/?";
 
@@ -343,18 +345,35 @@ fn beside(mut letters: impl Iterator<Item = char>) -> Option<bool> {
         .or_else(|| letters.next().map(|_| false))
 }
 
+/// Whether `c`, an [`other_blank`] of a text in which it may be the right one, is not seen or counted where it
+/// stands: beside another blank, or at an end of its line. One U+3000 is seen beside another, and where the
+/// line begins with it, as a paragraph can.
+pub(crate) fn lost_blank(before: Option<char>, c: char, after: Option<char>) -> bool {
+    let is_wide = c == '\u{3000}';
+    let is_lost = |beside: char| beside.is_whitespace() && !(is_wide && beside == c);
+    let before = before.filter(|c| *c != '\n');
+    other_blank(c) && (before.map_or(!is_wide, is_lost) || after.is_none_or(is_lost))
+}
+
 /// What stands for the character at a byte of `line`, a line of a document that a person edits, when it
 /// is not drawn as it is: [`pictures`], and a mark for each [`other_blank`] and, but in prose, for each
 /// [`blank`] letter: in prose it has one beside a letter that is written from the right alone, as in
 /// [`pictures`]. Some blanks stay where they are the right one: in prose U+00A0 and U+202F, which keep a
-/// line from being parted there, and U+3000 beside Han or kana. In code it is so between two of them
-/// alone, or between one and an end of the line, and up to seven in a row.
+/// line from being parted there, but not beside another blank or at an end of the line, and U+3000 beside
+/// Han or kana. In code it is so between two of them alone, or between one and an end of the line, and up to
+/// seven in a row.
 ///
-/// A character that has no width and moves nothing, such as U+200B, is drawn as nothing, in code too.
+/// A character without a width is a mark too, but where it does what it is for: it joins the parts of a
+/// picture, or joins or parts two letters of a script that joins them, or says which look a picture or a key
+/// has, or is of the flag of a region. In prose U+00AD and U+200B have none either where one stands alone
+/// between two letters: it says where the word may go on in the next line.
 pub fn document_pictures(line: &str, is_prose: bool) -> impl Fn(usize, char) -> Option<char> {
-    let picture = pictures(line);
+    let own = pictures(line);
     let has_its_place = move |at: usize, c: char| match c {
-        '\u{a0}' | '\u{202f}' => is_prose,
+        '\u{a0}' | '\u{202f}' => {
+            let (before, rest) = (&line[..at], &line[at + c.len_utf8()..]);
+            is_prose && !lost_blank(before.chars().next_back(), c, rest.chars().next())
+        }
         '\u{3000}' => {
             let sides = [beside(line[..at].chars().rev()), beside(line[at..].chars())];
             sides.contains(&Some(true)) && (is_prose || !sides.contains(&Some(false)))
@@ -362,8 +381,18 @@ pub fn document_pictures(line: &str, is_prose: bool) -> impl Fn(usize, char) -> 
         _ => false,
     };
     move |at, c| {
-        let is_blank = (other_blank(c) && !has_its_place(at, c)) || (!is_prose && blank(c));
-        picture(c).or_else(|| is_blank.then_some(char::REPLACEMENT_CHARACTER))
+        if c.is_ascii() {
+            return picture(c);
+        }
+        let parts_a_word = || {
+            let (before, rest) = (&line[..at], &line[at + c.len_utf8()..]);
+            signs::parts(before.chars().next_back(), c, rest.chars().next())
+        };
+        let has_a_use = || signs::has_its_use(line, at) || (is_prose && parts_a_word());
+        let is_marked = (other_blank(c) && !has_its_place(at, c))
+            || (!is_prose && blank(c))
+            || (signs::no_width(c) && !has_a_use());
+        own(c).or_else(|| is_marked.then_some(char::REPLACEMENT_CHARACTER))
     }
 }
 
@@ -493,6 +522,12 @@ mod tests {
             ("rm\u{a0}-r", "rm\u{fffd}-r", "rm\u{a0}-r"),
             ("10\u{202f}%", "10\u{fffd}%", "10\u{202f}%"),
             ("a\u{2003}b", "a\u{fffd}b", "a\u{fffd}b"),
+            // Nobody sees how many there are in a row, or that there is one at an end.
+            (
+                "\u{a0}a\u{a0}\u{202f}b \u{a0}c\t\u{202f}d\u{a0}",
+                "\u{fffd}a\u{fffd}\u{fffd}b \u{fffd}c\t\u{fffd}d\u{fffd}",
+                "\u{fffd}a\u{fffd}\u{fffd}b \u{fffd}c\t\u{fffd}d\u{fffd}",
+            ),
             ("a\u{3000}b", "a\u{fffd}b", "a\u{fffd}b"),
             // It is the space of these.
             ("\u{3000}\u{6f22}", "\u{3000}\u{6f22}", "\u{3000}\u{6f22}"),
@@ -530,6 +565,52 @@ mod tests {
         assert_eq!(marks.matches('\u{fffd}').count(), 20 - (WIDE_SPACES - 1));
         let marks = shown(&many, many.len(), false);
         assert_eq!(marks.matches('\u{fffd}').count(), 20);
+    }
+
+    /// A text can be said with characters of which nothing is seen, and a program reads it.
+    #[test]
+    fn a_character_without_a_width_has_a_mark_but_where_it_has_a_use() {
+        let hidden = "a\u{e0072}\u{e006d}b\u{fe00}\u{fe01}\u{e0101}c";
+        let marks = "a\u{fffd}\u{fffd}b\u{fffd}\u{fffd}\u{fffd}c";
+        for (line, code, prose) in [
+            (hidden, marks, marks),
+            // In prose one of two alone between two letters says where the word may go on.
+            (
+                "a\u{200b}b\u{ad}c\u{2060}d\u{feff}",
+                "a\u{fffd}b\u{fffd}c\u{fffd}d\u{fffd}",
+                "a\u{200b}b\u{ad}c\u{fffd}d\u{fffd}",
+            ),
+            // Not where more stand together, or at the edge of a word.
+            (
+                "a\u{200b}\u{ad}b \u{200b}c\u{200b}",
+                "a\u{fffd}\u{fffd}b \u{fffd}c\u{fffd}",
+                "a\u{fffd}\u{fffd}b \u{fffd}c\u{fffd}",
+            ),
+            (
+                "a\u{200c}b\u{200d}\u{34f}\u{180e}\u{fff0}\u{1d173}",
+                "a\u{fffd}b\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}",
+                "a\u{fffd}b\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}",
+            ),
+            // One of the ways to write a letter of Han.
+            (
+                "\u{845b}\u{e0100}\u{57ce}\u{fe00}",
+                "\u{845b}\u{fffd}\u{57ce}\u{fffd}",
+                "\u{845b}\u{fffd}\u{57ce}\u{fffd}",
+            ),
+        ] {
+            assert_eq!(shown(line, line.len(), false), code, "{line:?}");
+            assert_eq!(shown(line, line.len(), true), prose, "{line:?}");
+        }
+        for line in [
+            "\u{2764}\u{fe0f} \u{1f468}\u{200d}\u{1f467} 1\u{fe0f}\u{20e3}",
+            "\u{6cc}\u{200c}\u{62e}",
+            "\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}",
+            // What a font of icons draws has a width.
+            "\u{e0b0} \u{f0001}",
+        ] {
+            assert_eq!(shown(line, line.len(), false), line);
+            assert_eq!(shown(line, line.len(), true), line);
+        }
     }
 
     #[test]

@@ -2,7 +2,9 @@
 //! rules, with emphasis, code and links inside a line. The text comes from outside, so
 //!
 //! - the time it takes grows with its length and no faster, and everything has a limit ([`limits`]);
-//! - a character that nobody sees, that moves others or that would cover them is a mark, U+FFFD;
+//! - a character that nobody sees, that moves others or that would cover them is a mark, U+FFFD. What
+//!   joins two letters or pictures, or says which look one has, is none there, nor is one U+200B or U+00AD
+//!   alone between two letters of a text;
 //! - no word of it is lost: what means nothing here is shown as it was written, such as the raw
 //!   mark-up of a page;
 //! - nothing in it acts: a link is its text and its whole address.
@@ -34,7 +36,7 @@ use std::sync::Arc;
 use limits::{BLOCK_MAX, Room, TEXT_MAX, looked_at};
 use lines::{LinePart, Lines};
 
-pub(crate) use characters::{MARK, mark};
+pub(crate) use characters::{MARK, mark, mark_part};
 
 mod address;
 mod block;
@@ -48,7 +50,6 @@ mod labels;
 mod languages;
 pub mod limits;
 mod lines;
-mod over;
 mod parts;
 mod shown;
 mod sideways;
@@ -296,7 +297,7 @@ pub fn text_to_copy(text: &str) -> String {
         if !part.rest {
             copy.push('\n');
         }
-        mark(line, code, &mut copy);
+        mark_part(line, 0..line.len(), part.grows, code, &mut copy);
     };
     while let Some((line, part)) = rest.next() {
         add(line, part);
@@ -308,7 +309,7 @@ pub fn text_to_copy(text: &str) -> String {
     let mut in_code = lines.blanks.take().unwrap_or_default().into_iter();
     if in_code.as_slice().contains(&true) {
         let marked = copy.chars().map(|c| {
-            if characters::other_blank(c) && in_code.next() == Some(true) {
+            if characters::no_code(c) && in_code.next() == Some(true) {
                 characters::MARK
             } else {
                 c
@@ -359,6 +360,7 @@ impl Rest {
             let part = LinePart {
                 rest,
                 goes_on: false,
+                grows: false,
             };
             return Some((without_return(&self.text[from..from + end]), part));
         }
@@ -377,6 +379,7 @@ impl Rest {
         let part = LinePart {
             rest,
             goes_on: true,
+            grows: false,
         };
         Some((&self.text[from..from + end], part))
     }
@@ -386,6 +389,7 @@ impl Rest {
         let part = LinePart {
             rest: self.within,
             goes_on: false,
+            grows: true,
         };
         let text = &self.text[self.at..];
         (!text.is_empty()).then(|| (without_return(text), part))

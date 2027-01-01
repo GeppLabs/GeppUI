@@ -1,5 +1,5 @@
 //! What a line adds to the blocks: what it stands in, and what it begins or goes on with.
-use super::characters::{MARK, joiner, mark, other_blank};
+use super::characters::{MARK, joiner, mark, mark_part, no_code};
 use super::languages::{self, Said};
 use super::limits::{BLOCK_LINES, BLOCK_MAX, BLOCKS_MAX, DEPTH_MAX, Room, looked_at};
 use super::signs::{self, Fence};
@@ -12,6 +12,8 @@ pub(super) struct LinePart {
     pub(super) rest: bool,
     /// Another part comes after it.
     pub(super) goes_on: bool,
+    /// Nothing of the text came after it yet.
+    pub(super) grows: bool,
 }
 
 /// What the lines before said. It is small, so the last line of a text that still grows is read on
@@ -22,8 +24,8 @@ pub(super) struct Lines {
     leaf: Option<Leaf>,
     /// There are as many blocks as a text may have, and something more came.
     pub(super) full: bool,
-    /// For a copy of the text, and none otherwise: whether each other blank than a space or a tab, of
-    /// those that are in no block of code, is in a code between backticks.
+    /// For a copy of the text, and none otherwise: whether each character that is a mark in code
+    /// ([`no_code`]), of those that are in no block of code, is in a code between backticks.
     pub(super) blanks: Option<Vec<bool>>,
     /// Which of them is the first of the line that is read.
     first_blank: usize,
@@ -80,10 +82,10 @@ impl Lines {
             return false;
         }
         let mut text = String::with_capacity(line.len());
-        mark(line, false, &mut text);
+        mark_part(line, 0..line.len(), part.grows, false, &mut text);
         if let Some(blanks) = &mut self.blanks {
             self.first_blank = blanks.len();
-            blanks.extend(text.chars().filter(|c| other_blank(*c)).map(|_| false));
+            blanks.extend(text.chars().filter(|c| no_code(*c)).map(|_| false));
         }
         let code = self.marked(&text, part, blocks);
         if let Some(blanks) = self.blanks.as_mut().filter(|_| code) {
@@ -138,11 +140,11 @@ impl Lines {
         });
     }
 
-    /// In a code between backticks another blank than a space or a tab is a mark, as it is in a block of
-    /// code. No sign is read as another one for that. All such blanks of a line are in its text.
+    /// In a code between backticks what [`no_code`] has is a mark, as it is in a block of code. No sign is
+    /// read as another one for that. All that a line has of it is in its text.
     fn mark_codes(&mut self, leaf: &mut Leaf) {
         looked_at(leaf.text.len());
-        if !leaf.text.contains(other_blank) {
+        if !leaf.text.contains(no_code) {
             return;
         }
         // A row of a table stands by itself, and so do its backticks.
@@ -161,7 +163,7 @@ impl Lines {
         let blanks = blanks.and_then(|blanks| blanks.get_mut(leaf.first_blank..));
         let mut blanks = blanks.into_iter().flatten();
         let marked = leaf.text.char_indices().map(|(at, c)| {
-            if !other_blank(c) {
+            if !no_code(c) {
                 return c;
             }
             let next = codes.partition_point(|code| code.end <= at);
@@ -440,11 +442,10 @@ impl Lines {
     }
 }
 
-/// The letters of `line` as `leaf` gets them: in code a joiner is a mark too, and so is another blank than
-/// a space.
+/// The letters of `line` as `leaf` gets them: in code a joiner is a mark too, and so is what [`no_code`] has.
 fn letters<'a>(line: &'a str, leaf: &Leaf) -> impl Iterator<Item = char> + use<'a> {
     let is_code = leaf.fence.is_some();
-    let goes = move |c: char| is_code && (joiner(c) || other_blank(c));
+    let goes = move |c: char| is_code && (joiner(c) || no_code(c));
     line.chars().map(move |c| if goes(c) { MARK } else { c })
 }
 

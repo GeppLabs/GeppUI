@@ -50,7 +50,7 @@ impl Cap {
 }
 
 /// The end of the characters of `text` that take `units` at most.
-fn units_within(text: &str, units: usize) -> usize {
+pub(crate) fn units_within(text: &str, units: usize) -> usize {
     let mut taken = 0;
     for (at, character) in text.char_indices() {
         taken += character.len_utf16();

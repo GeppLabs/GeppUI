@@ -141,6 +141,12 @@ impl ScrollArea {
         self.frame.shrinks = true;
         self
     }
+    /// The thin platform scrollbar, whose gutter is kept also while the content does not overflow: the
+    /// width of the content never depends on its height. It is set after [`ScrollArea::thin`].
+    pub(crate) fn keeps_gutter(mut self) -> Self {
+        self.frame.bars = Some((true, false));
+        self
+    }
     /// The thin platform scrollbar (widget contents).
     pub fn thin(mut self) -> Self {
         self.frame.thin = true;

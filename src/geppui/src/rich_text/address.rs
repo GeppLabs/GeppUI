@@ -1,5 +1,5 @@
 //! The address of a link: where it ends, and how it is shown.
-use super::characters::MARK;
+use super::characters::{MARK, no_code};
 use super::limits::{ADDRESS_MAX, PARENTHESES_MAX, looked_at};
 
 /// The address at the start of `text`, which begins after the `(` of a link: its length, before the
@@ -84,7 +84,7 @@ fn shown_letters(c: char) -> Option<usize> {
     match c {
         // No address has these two either: they are around one.
         MARK | '<' | '>' => None,
-        c if c.is_whitespace() || c.is_control() => None,
+        c if no_code(c) || c.is_whitespace() || c.is_control() => None,
         c if c.is_ascii() => Some(1),
         c => Some(3 * c.len_utf8()),
     }

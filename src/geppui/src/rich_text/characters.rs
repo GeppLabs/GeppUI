@@ -1,13 +1,14 @@
 //! What a line that comes from outside is read as: with a mark for each character that nobody sees,
 //! before any sign in it is looked at.
+use std::ops::Range;
+
 use super::limits::looked_at;
-use super::over::OVER;
-pub(super) use crate::editor::words::other_blank;
+use crate::editor::words::{lost_blank, other_blank};
+use crate::signs::{Joining, OVER_MAX, parts};
+pub(super) use crate::signs::{joiner, over};
 
 /// What stands for a character that is not shown.
 pub(crate) const MARK: char = char::REPLACEMENT_CHARACTER;
-/// The most marks over or under one letter: more would cover the lines around it.
-const OVER_MAX: usize = 3;
 
 /// Characters that are not visible text, from the first to the last of each range and in order,
 /// besides the two at the end of every plane.
@@ -56,78 +57,18 @@ fn unseen(c: char) -> bool {
     u32::from(c) & 0xfffe == 0xfffe || within(UNSEEN, c)
 }
 
-/// Whether `c` stands over, under or around the letter before it.
-pub(super) fn over(c: char) -> bool {
-    let c = u32::from(c);
-    // Edges before it: an odd number of them is within a range.
-    let before = OVER.partition_point(|edge| *edge < c);
-    before % 2 == 1 || OVER.get(before) == Some(&c)
-}
-
-/// Whether `letter` is a picture, which can be made of more than one.
-fn picture(letter: char) -> bool {
-    matches!(
-        letter,
-        '\u{a9}' | '\u{ae}' | '\u{203c}'..='\u{2bff}' | '\u{3030}' | '\u{303d}' | '\u{3297}'
-            | '\u{3299}' | '\u{1f000}'..='\u{1faff}'
-    )
-}
-
-/// Whether `letter` is of a script whose letters join each other, or do not, by a character between
-/// them.
-fn joining(letter: char) -> bool {
-    matches!(
-        letter,
-        '\u{600}'..='\u{109f}' | '\u{1780}'..='\u{18af}' | '\u{fb50}'..='\u{fdff}'
-            | '\u{fe70}'..='\u{fefe}'
-    )
+/// Whether `c`, which a text may have, is a mark in code: another blank than a space or a tab parts no words
+/// there, but looks as if it did, and one that [`parts`] a word is a part of the word that nobody sees.
+pub(super) fn no_code(c: char) -> bool {
+    other_blank(c) || matches!(c, '\u{ad}' | '\u{200b}')
 }
 
 /// What of `c` and of a mark takes more room, if [`mark`] may put one in its place: that can depend on what
 /// stands beside it.
 pub(super) fn largest(c: char) -> char {
     let is_itself = matches!(c, '\t' | '\n' | ' '..='~');
-    let may_go = |c| unseen(c) || joiner(c) || over(c) || other_blank(c);
+    let may_go = |c| unseen(c) || over(c) || other_blank(c);
     if !is_itself && may_go(c) { MARK } else { c }
-}
-
-/// What a joiner has to stand after, and which came since then.
-#[derive(Clone, Copy, Default)]
-struct Joining {
-    /// The last character that stands by itself, unless it is a mark now.
-    letter: Option<char>,
-    /// Something chose how it looks.
-    chosen: bool,
-    /// Something joined it to the next one.
-    joined: bool,
-}
-
-impl Joining {
-    /// Whether `c`, which joins the parts of a letter or of a picture or says how one looks, does that
-    /// here: once for a letter that can have it, and before what it is for. Anywhere else it would only
-    /// carry something that nobody sees.
-    fn takes(&mut self, c: char, next: Option<char>) -> bool {
-        let Some(letter) = self.letter else {
-            return false;
-        };
-        match c {
-            '\u{fe0e}' | '\u{fe0f}' if !self.chosen && !self.joined => {
-                self.chosen = true;
-                let key = matches!(letter, '0'..='9' | '#') && next == Some('\u{20e3}');
-                picture(letter) || key
-            }
-            '\u{200c}' | '\u{200d}' if !self.joined => {
-                self.joined = true;
-                joining(letter) || (picture(letter) && c == '\u{200d}')
-            }
-            _ => false,
-        }
-    }
-}
-
-/// Whether `c` joins, or says how a letter looks.
-pub(super) fn joiner(c: char) -> bool {
-    matches!(c, '\u{200c}' | '\u{200d}' | '\u{fe00}'..='\u{fe0f}')
 }
 
 /// Whether what comes after `c` in a line may come to stand after the letter before it: `c` is a space,
@@ -138,40 +79,65 @@ fn gives_way(c: char) -> bool {
 
 /// Adds `line` to `out` as it is to be read and drawn: one character for one, with [`MARK`] for
 /// each that nobody sees, that moves what is beside it, or that would cover the lines around. A tab
-/// stays. A joiner stays where it joins something, and nowhere in `code`, where of all blanks only the
-/// space and the tab stay. What this gives is given again for itself, and also without the signs in it
-/// that did something.
+/// stays. A joiner stays where it joins something, one U+00AD or U+200B between two letters, and none of
+/// them in `code`, where of all blanks only the space and the tab stay: in a text another one stays too,
+/// unless it is a [`lost_blank`]. What this gives is given again for itself.
 pub(crate) fn mark(line: &str, code: bool, out: &mut String) {
-    looked_at(line.len());
+    mark_part(line, 0..line.len(), false, code, out);
+}
+
+/// A letter that joins others, as one that may still come.
+const TO_COME: char = '\u{627}';
+
+/// How far back the marks are looked for that stand over the letter before a part of a line.
+const NEAR: usize = 32;
+
+/// [`mark`] for a `part` of `line` that begins and ends between two signs, as it is within the line. Where the
+/// whole text ends with `line` it `grows`, and the next letter may still come: at the end a U+200C or a U+200D
+/// stays after a letter that it can join, and one blank after a letter.
+pub(crate) fn mark_part(line: &str, part: Range<usize>, grows: bool, code: bool, out: &mut String) {
+    looked_at(part.len());
     let mut joining = Joining::default();
+    let ahead = &line[..part.start];
     // The marks since the last letter.
-    let mut marks = 0;
-    let mut characters = line.chars().peekable();
-    while let Some(c) = characters.next() {
+    let near = ahead.chars().rev().take(NEAR);
+    let near = near.take_while(|c| over(*c) || joiner(*c) || gives_way(*c));
+    let mut marks = near.filter(|c| over(*c)).count();
+    // The one before, and what it is read as.
+    let mut held = ahead.chars().next_back();
+    let mut before = held.filter(|c| !unseen(*c));
+    let mut room = [0; 4];
+    let to_come: &str = TO_COME.encode_utf8(&mut room);
+    for (at, c) in line[part.clone()].char_indices() {
+        let rest = &line[part.start + at + c.len_utf8()..];
+        let next = if grows && rest.is_empty() {
+            to_come
+        } else {
+            rest
+        };
         let stays = if gives_way(c) {
             joining = Joining::default();
             true
         } else if joiner(c) {
-            !code && joining.takes(c, characters.peek().copied())
+            // A mark over the letter would be one too many, and nothing joins the sign that stands for it.
+            let is_last = marks == OVER_MAX && next.starts_with(over);
+            !code && joining.takes(c, next) && !is_last
         } else if over(c) {
             marks += 1;
-            // How a letter looks is said right after it.
-            joining.chosen = true;
+            joining.mark();
             marks <= OVER_MAX && !unseen(c)
         } else {
             marks = 0;
-            joining = Joining {
-                letter: Some(c),
-                ..Joining::default()
-            };
-            // In code another blank than a space parts no words, but looks as if it did.
-            !unseen(c) && !(code && other_blank(c))
+            joining = Joining::after(c);
+            let after = rest.chars().next().filter(|c| !unseen(*c));
+            let is_lost = lost_blank(held, c, next.chars().next());
+            (!unseen(c) || parts(before, c, after)) && !(code && no_code(c)) && !is_lost
         };
-        if stays {
-            out.push(c);
-        } else {
+        if !stays {
             joining = Joining::default();
-            out.push(MARK);
         }
+        let read = if stays { c } else { MARK };
+        (held, before) = (Some(c), Some(read));
+        out.push(read);
     }
 }

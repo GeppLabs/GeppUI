@@ -76,7 +76,10 @@ fn a_link_is_its_text_and_its_whole_address() {
         // A text with nothing or with room in it does not hide that an address follows.
         ("[](a) ![ ](b)", "[](a{a}) ![ ](a{b})"),
         ("[a\nb](c)", "[a\nb](a{c})"),
-        ("[a  b](c) [a \u{a0}b](c)", "[a  b](a{c}) [a \u{a0}b](a{c})"),
+        (
+            "[a  b](c) [a\u{3000}\u{3000}b](c)",
+            "[a  b](a{c}) [a\u{3000}\u{3000}b](a{c})",
+        ),
         ("[a\tb](c) [ a b ](c)", "[a\tb](a{c})  a b  (a{c})"),
         (
             "<https://a.example/b> <mailto:a@b.example>",

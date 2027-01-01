@@ -16,7 +16,7 @@ fn texts() -> Vec<String> {
         "**a *b* `c` [d](https://e.example/f) <https://g.example>**",
         "[https://a.example](https://b.example) [a](b(c)d) ![e](f)",
         "\u{5d0} [a](b) c\n[\u{430}](\u{430})",
-        "a\u{301}\u{301}\u{301}\u{301} \u{1f468}\u{200d}\u{1f467} \u{202e}b\u{e0041}",
+        "a\u{301}\u{301}\u{301}\u{301}\u{301} \u{1f468}\u{200d}\u{1f467} \u{202e}b\u{e0041}",
         "```\n\u{1f468}\u{200d}\u{1f467}\n```x\n```  \n#\n# \n# a",
         "1\n1.\n1. \n1. a\n10. b\n2026. c\nd\n2026. e",
         "\\*a* \\\\ \\`b`c` `d\\`",
@@ -268,14 +268,14 @@ fn letters_beside_one_from_the_right_have_a_third_of_the_room() {
 /// A mark takes what any other letter does, and not what stood in its place.
 #[test]
 fn what_becomes_a_mark_has_the_room_of_one() {
-    // A blank stays in prose.
+    // One blank between two letters stays in prose.
     for (letter, stays) in [
         ("\u{1}", false),
         ("\u{ad}", false),
         ("\u{301}", false),
         ("a\u{200d}", false),
-        ("a\u{a0}", true),
-        ("a\u{2003}", true),
+        ("a\u{a0}a ", true),
+        ("a\u{2003}a ", true),
     ] {
         let one = letter.repeat(3000);
         let many = format!("{}\n", letter.repeat(60)).repeat(60);

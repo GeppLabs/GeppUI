@@ -19,7 +19,7 @@ use std::{
 use gpui::{
     Bounds, DevicePixels, Font, FontId, FontMetrics, FontRun, Global, GlyphId, Hsla, LineLayout,
     MissingGlyphSink, NoopTextSystem, Pixels, PlatformTextSystem, RenderGlyphParams, Result, Size,
-    TestAppContext, TextRenderingMode,
+    TestAppContext, TextRenderingMode, px,
 };
 
 use super::ViewTest;
@@ -34,6 +34,28 @@ impl Global for ShapedLines {}
 struct CountingTextSystem {
     inner: NoopTextSystem,
     lines: ShapedLines,
+    is_uneven: bool,
+}
+
+/// Gives each letter of `line` a width of its own, and a smaller one to a letter of Arabic after another one,
+/// as where the two join.
+fn uneven(text: &str, line: &mut LineLayout) {
+    let (mut place, mut before) = (px(0.0), false);
+    for run in &mut line.runs {
+        for mut glyph in std::mem::take(&mut run.glyphs) {
+            let letter = text[glyph.index..].chars().next().unwrap_or(' ');
+            let is_arabic = matches!(letter, '\u{620}'..='\u{64a}');
+            let part = match before && is_arabic {
+                true => 3,
+                false => 4 + u32::from(letter) % 5,
+            };
+            before = is_arabic;
+            glyph.position.x = place;
+            run.glyphs.push(glyph);
+            place += line.font_size * (part as f32 / 10.0);
+        }
+    }
+    line.width = place;
 }
 
 impl PlatformTextSystem for CountingTextSystem {
@@ -87,7 +109,11 @@ impl PlatformTextSystem for CountingTextSystem {
 
     fn layout_line(&self, text: &str, font_size: Pixels, runs: &[FontRun]) -> LineLayout {
         self.lines.0.fetch_add(1, Ordering::Relaxed);
-        self.inner.layout_line(text, font_size, runs)
+        let mut line = self.inner.layout_line(text, font_size, runs);
+        if self.is_uneven {
+            uneven(text, &mut line);
+        }
+        line
     }
 
     fn recommended_rendering_mode(&self, font_id: FontId, font_size: Pixels) -> TextRenderingMode {
@@ -119,10 +145,15 @@ impl PlatformTextSystem for CountingTextSystem {
 /// }
 /// ```
 pub fn counted(cx: &TestAppContext) -> TestAppContext {
+    counting(cx, false)
+}
+
+fn counting(cx: &TestAppContext, is_uneven: bool) -> TestAppContext {
     let lines = ShapedLines::default();
     let text_system = Arc::new(CountingTextSystem {
         inner: NoopTextSystem,
         lines: lines.clone(),
+        is_uneven,
     });
     let mut counted = TestAppContext::build_with_text_system(
         cx.dispatcher.clone(),
@@ -151,4 +182,10 @@ impl<V: 'static> ViewTest<V> {
             .try_read_global(|lines: &ShapedLines, _| lines.0.load(Ordering::Relaxed))
             .expect("shaped lines are counted in an application made by `testing::counted`")
     }
+}
+
+/// [`counted`] with a font whose letters are not all as wide, and one of Arabic narrower after another.
+#[cfg(test)]
+pub(crate) fn counted_uneven(cx: &TestAppContext) -> TestAppContext {
+    counting(cx, true)
 }

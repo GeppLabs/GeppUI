@@ -50,7 +50,9 @@ fn a_character_that_nobody_sees_is_a_mark() {
         let marked = u32::from(c) & 0xfffe == 0xfffe
             || MARKED
                 .iter()
-                .any(|(first, last)| (*first..=*last).contains(&c));
+                .any(|(first, last)| (*first..=*last).contains(&c))
+            // A blank that has the line for itself.
+            || (c.is_whitespace() && !matches!(c, ' ' | '\t'));
         assert_eq!(shown == "\u{fffd}", marked, "{c:?}");
         assert!(marked || shown.chars().eq([c]), "{c:?}");
     }
@@ -76,6 +78,41 @@ fn a_blank_that_is_no_space_is_a_mark_in_code() {
     // The space and the tab are what they are, and a text may have the others.
     assert_eq!(code_to_copy(read("```\na \tb\n```").blocks(), 0), "a \tb");
     shows(&[("a\u{a0}b\u{3000}c", "a\u{a0}b\u{3000}c")]);
+}
+
+/// Between two letters or signs a person sees that there is one, but not how many, nor one at an end.
+#[test]
+fn a_blank_beside_another_or_at_an_end_is_a_mark_in_a_text() {
+    for blank in ['\u{a0}', '\u{2003}', '\u{202f}'] {
+        let with = |text: &str| text.replace('?', &blank.to_string());
+        for (text, shown) in [
+            ("5?km a?! \u{ab}?*b*?\u{bb}", "5?km a?! \u{ab}?*b*?\u{bb}"),
+            ("a??b a???b", "a__b a___b"),
+            ("a ?b a? b a\t?b", "a _b a_ b a\t_b"),
+            ("a?\u{3000}b", "a__b"),
+            ("?a\nb?\n\nc?d\n?", "_a\nb_\n\nc?d\n_"),
+            // Nothing follows the end of the whole text yet.
+            ("a?", "a?"),
+            ("a??", "a__"),
+            ("a ?", "a _"),
+        ] {
+            let (text, shown) = (with(text), with(shown).replace('_', "\u{fffd}"));
+            assert_eq!(text_to_copy(&text), shown, "{text:?}");
+            assert_eq!(text_to_copy(&shown), shown, "{text:?}");
+            assert_eq!(all(&text), all(&shown), "{text:?}");
+        }
+        let mut reader = read(&with("a?"));
+        reader.push("\nb");
+        reader.read();
+        assert_eq!(*reader.blocks()[0].text, *"a\u{fffd}\nb");
+    }
+    // The wide one is the space of some scripts: a paragraph begins with two.
+    let wide = "\u{3000}\u{3000}\u{6f22}\u{3000}\u{3000}\u{5b57}\u{3000}";
+    shows(&[
+        (wide, wide),
+        ("\u{6f22}\u{3000}\n\u{3000}", "\u{6f22}\u{fffd}\n\u{3000}"),
+        ("\u{6f22}\u{3000} \u{5b57}", "\u{6f22}\u{fffd} \u{5b57}"),
+    ]);
 }
 
 /// A short command is often written in a line. The words around it keep the blanks of typography.
@@ -143,7 +180,7 @@ fn a_character_that_nobody_sees_is_a_mark_everywhere() {
     ] {
         let marks = |text: &str| text.replace(c, "\u{fffd}");
         for text in [
-            "a?b",
+            "a?1",
             "# a?",
             "- ?",
             "| ? |",
@@ -176,6 +213,40 @@ fn a_character_that_nobody_sees_is_a_mark_everywhere() {
     }
 }
 
+/// One U+00AD or U+200B between two letters says where a word may go on. More than one says nothing of a
+/// text, and in code none does: there it is a part of a word that nobody sees.
+#[test]
+fn one_that_parts_a_word_has_no_mark_in_a_text() {
+    for c in ['\u{ad}', '\u{200b}'] {
+        let with = |text: &str| text.replace('?', &c.to_string());
+        for (text, shown) in [
+            ("a?b", "a?b"),
+            ("- **a?b** c", "- **a?b** c"),
+            // Beside another one, a sign or a blank, also when the sign goes.
+            ("a??b a?.", "a__b a_."),
+            ("*a*?b ?b", "*a*_b _b"),
+            ("a?\u{200c}b", "a__b"),
+            // Of any code.
+            ("a?b `a?b` c?d", "a?b `a_b` c?d"),
+            ("| a?b | `a?b` |", "| a?b | `a_b` |"),
+            (
+                "a?b\n```\na?b\n```\na\u{a0}`a?b\u{a0}c`",
+                "a?b\n```\na_b\n```\na\u{a0}`a_b_c`",
+            ),
+            // A letter that is a mark now is none.
+            ("\u{3164}?b a?\u{3164}", "__b a__"),
+        ] {
+            let (text, shown) = (with(text), with(shown).replace('_', "\u{fffd}"));
+            assert_eq!(text_to_copy(&text), shown, "{text:?}");
+            assert_eq!(text_to_copy(&shown), shown, "{text:?}");
+            assert_eq!(all(&text), all(&shown), "{text:?}");
+        }
+        // No address has one.
+        let link = with("[a](https://a?b.example)");
+        shows(&[(&link, &link)]);
+    }
+}
+
 /// More would cover the lines around, in any script, and also when the signs between them are gone.
 #[test]
 fn marks_over_a_letter_have_a_limit() {
@@ -191,7 +262,7 @@ fn marks_over_a_letter_have_a_limit() {
         '\u{fe2f}',
         '\u{1e94a}',
     ] {
-        let most = over.to_string().repeat(3);
+        let most = over.to_string().repeat(4);
         shows(&[
             (&format!("a{most}b{most}"), &format!("a{most}b{most}")),
             (
@@ -213,7 +284,19 @@ fn marks_over_a_letter_have_a_limit() {
             ),
         ]);
     }
-    let most = "\u{300}".repeat(3);
+    // A word of Burmese, with the most that a letter has in any.
+    let word = "\u{101b}\u{103d}\u{103e}\u{1036}\u{1037}";
+    shows(&[
+        (word, word),
+        (&format!("{word}\u{1037}"), &format!("{word}{mark}")),
+    ]);
+    // Nothing joins the mark that stands for one too many, also when what is shown is read again.
+    let most = "\u{64b}".repeat(4);
+    shows(&[(
+        &format!("\u{6cc}{most}\u{200c}\u{64b}"),
+        &format!("\u{6cc}{most}{mark}{mark}"),
+    )]);
+    let most = "\u{300}".repeat(4);
     shows(&[(
         &format!("a{most}[\u{300}](b)"),
         &format!("a{most}{mark} (a{{b}})"),
@@ -223,7 +306,7 @@ fn marks_over_a_letter_have_a_limit() {
 /// Anywhere else it would say something that nobody sees.
 #[test]
 fn a_joiner_stays_where_it_joins() {
-    let joiner = |c| matches!(c, '\u{200c}' | '\u{200d}' | '\u{fe00}'..='\u{fe0f}');
+    let joiner = |c| matches!(c, '\u{200c}' | '\u{200d}' | '\u{fe00}'..='\u{fe0f}' | '\u{e0000}'..);
     for text in [
         // Two letters, two of a script with marks, pictures of two, the look of a picture, a key.
         "\u{6cc}\u{200c}\u{62e}",
@@ -232,6 +315,8 @@ fn a_joiner_stays_where_it_joins() {
         "\u{2764}\u{fe0f}\u{200d}\u{1f525}",
         "\u{a9}\u{fe0f}\u{2139}\u{fe0e}",
         "1\u{fe0f}\u{20e3}#\u{fe0f}\u{20e3}",
+        // The flag of a region.
+        "\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}",
     ] {
         shows(&[(text, text)]);
         // A block of code has none.
@@ -254,9 +339,14 @@ fn a_joiner_stays_where_it_joins() {
         ("*", "\u{fe0f}\u{20e3}"),
         // More than one of a kind, or in another order.
         ("\u{2764}\u{fe0f}", "\u{fe0f}"),
-        ("\u{2764}\u{200d}", "\u{fe0f}\u{200d}"),
-        ("\u{6cc}\u{200c}", "\u{200d}"),
+        ("\u{2764}", "\u{200d}\u{fe0f}\u{200d}"),
+        ("\u{6cc}", "\u{200c}\u{200d}"),
         ("\u{2764}", "\u{200c}"),
+        // Nothing after it that it could join, and a form of a letter of Han.
+        ("\u{6cc}", "\u{200c}"),
+        ("\u{1f468}", "\u{200d}"),
+        ("\u{845b}", "\u{e0100}"),
+        ("\u{1f3f4}", "\u{e0067}\u{e0062}\u{e0065}"),
         // After a character that is a mark now.
         ("\u{e000}", "\u{200d}"),
         ("\u{2764}", "\u{fe00}\u{200d}"),
@@ -266,6 +356,53 @@ fn a_joiner_stays_where_it_joins() {
         let shown = letters.replace('\u{e000}', mark) + &joiners.replace(joiner, mark);
         shows(&[(&format!("{letters}{joiners}."), &format!("{shown}."))]);
     }
+    // Nor does one join a picture over another that is a mark.
+    shows(&[(
+        "\u{2764}\u{fe01}\u{200d}\u{1f525}",
+        "\u{2764}\u{fffd}\u{fffd}\u{1f525}",
+    )]);
+}
+
+/// Of the end of a text nobody knows what comes next: what joins the letter there is no mark, where in the
+/// middle it is one before the same nothing, and in code everywhere.
+#[test]
+fn what_joins_waits_for_its_letter_at_the_end_of_the_text() {
+    for joins in ["\u{200c}", "\u{200d}"] {
+        let (end, marked) = (format!("\u{6cc}{joins}"), "\u{6cc}\u{fffd}");
+        shows(&[
+            (&end, &end),
+            (&format!("a\n{end}"), &format!("a\n{end}")),
+            (&format!("{end}\n"), marked),
+            (&format!("{end} a"), &format!("{marked} a")),
+            (&format!("{end}\n{end}"), &format!("{marked}\n{end}")),
+            (&format!("{end}{joins}"), &format!("{marked}\u{fffd}")),
+            (&format!("a{joins}"), "a\u{fffd}"),
+        ]);
+        assert_eq!(all(&format!("```\n{end}")), [format!("code() {marked}")]);
+        assert_eq!(
+            text_to_copy(&format!("{end}\n{end}")),
+            format!("{marked}\n{end}")
+        );
+        // It is one, or none, as soon as something comes.
+        let mut reader = read(&end);
+        for (piece, shown) in [
+            ("\u{62e}", format!("{end}\u{62e}")),
+            ("\n", format!("{end}\u{62e}")),
+        ] {
+            reader.push(piece);
+            reader.read();
+            assert_eq!(*reader.blocks()[0].text, *shown);
+        }
+        let mut reader = read(&end);
+        reader.push(".");
+        reader.read();
+        assert_eq!(*reader.blocks()[0].text, *format!("{marked}."));
+    }
+    // A picture that others can join waits for none, nor does what parts a word.
+    shows(&[
+        ("\u{1f468}\u{200d}", "\u{1f468}\u{fffd}"),
+        ("a\u{200b}", "a\u{fffd}"),
+    ]);
 }
 
 #[test]

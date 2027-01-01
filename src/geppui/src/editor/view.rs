@@ -623,7 +623,9 @@ impl CodeEditor {
     /// in a line with a letter that is written from the right. The lines between the fences of a Markdown
     /// document are code all the same. So may be a document in a language without colours here.
     ///
-    /// What has no width and moves nothing, such as U+200B, has no mark in either.
+    /// What has no width and moves nothing, such as U+200B, is a mark in both, but where it does what it is
+    /// for: it joins the parts of a picture or the letters of a script, or says which look a picture has. In
+    /// prose so does one U+200B or U+00AD alone between two letters.
     pub fn set_prose(&mut self, is_prose: bool, cx: &mut Context<Self>) {
         if self.model.borrow().doc.is_prose == is_prose {
             return;

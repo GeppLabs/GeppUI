@@ -19,6 +19,7 @@ pub mod editor;
 pub mod find;
 pub mod layout;
 pub mod lists;
+pub mod text_area;
 pub mod text_field;
 
 use std::fmt;
@@ -127,6 +128,7 @@ impl Keymap {
     pub fn defaults() -> Self {
         let mut keymap = text_field::bindings();
         keymap
+            .extend(text_area::bindings())
             .extend(editor::bindings())
             .extend(find::bindings())
             .extend(controls::bindings())

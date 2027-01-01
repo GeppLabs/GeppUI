@@ -2,11 +2,12 @@
 //! themes and the host's own ([`setup`]), GeppUI's texts in the host's language, a text field
 //! whose select-all key the host rebound, buttons, badges, a row of the hints that fit, a
 //! popover, a dialog, a view with a field and a list that opens as a modal and comes back
-//! ([`items`]), a question that a person has to mean ([`sharing`]), an interruptible transition, a
-//! segmented control with a sliding indicator, and a widget board with a free area and a vertical
-//! stack (drag, resize, transfer with refusals, undo/redo, keyboard move, edit mode switched on and
-//! off, and announcements of each completed gesture in the host's language). A second window shows a
-//! virtual list of 100,000 rows, a tree of 1,000 folders and a flow of 5,000 notes ([`lists`]).
+//! ([`items`]), a question that a person has to mean ([`sharing`]), a message to write
+//! ([`writing`]), an interruptible transition, a segmented control with a sliding indicator, and
+//! a widget board with a free area and a vertical stack (drag, resize, transfer with refusals,
+//! undo/redo, keyboard move, edit mode switched on and off, and announcements of each completed
+//! gesture in the host's language). A second window shows a virtual list of 100,000 rows, a tree of
+//! 1,000 folders and a flow of 5,000 notes ([`lists`]).
 #![forbid(unsafe_code)]
 
 use std::rc::Rc;
@@ -18,6 +19,7 @@ mod setup;
 mod sharing;
 #[cfg(all(test, target_os = "windows"))]
 mod tests_texts;
+mod writing;
 
 use board::{Kind, Model, Zone, announce, refusal_text};
 use geppui::{
@@ -40,6 +42,7 @@ use gpui::{
     prelude::FluentBuilder, px, size,
 };
 use sharing::Sharing;
+use writing::Writing;
 
 // ---- the demo window ----------------------------------------------------------------------
 
@@ -57,6 +60,7 @@ struct Demo {
     view_mode: usize,
     items: View,
     sharing: Entity<Sharing>,
+    writing: Entity<Writing>,
     focus: FocusHandle,
     model: Model,
     view: BoardView<Zone>,
@@ -406,7 +410,8 @@ impl Render for Demo {
                 ),
             )
             .child(items::area(&self.items, m, &t))
-            .child(self.sharing.clone());
+            .child(self.sharing.clone())
+            .child(self.writing.clone());
 
         // The board: the toolbar, each area's container with its frames, and the overlays.
         let busy = self.view.busy();
@@ -814,6 +819,7 @@ fn main() {
                             view_mode: 0,
                             items: items::view(cx),
                             sharing: cx.new(|_| Sharing::default()),
+                            writing: cx.new(Writing::new),
                             focus,
                             model: Model::new(),
                             view: BoardView::new("board", Zone::ALL),

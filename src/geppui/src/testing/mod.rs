@@ -394,3 +394,6 @@ impl<V: 'static> ViewTest<V> {
         )
     }
 }
+
+#[cfg(test)]
+pub(crate) use shaping::counted_uneven;

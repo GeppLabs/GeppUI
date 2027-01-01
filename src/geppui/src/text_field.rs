@@ -26,8 +26,8 @@ use gpui::{
     EventEmitter, FocusHandle, Focusable, FontWeight, GlobalElementId, InspectorElementId,
     InteractiveElement, IntoElement, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, ParentElement, Pixels, Point, Render, SharedString, StatefulInteractiveElement,
-    Style, Styled, Subscription, TextRun, UTF16Selection, Window, div, fill, point,
-    prelude::FluentBuilder, px, relative, size,
+    Style, Styled, Subscription, UTF16Selection, Window, div, fill, point, prelude::FluentBuilder,
+    px, relative, size,
 };
 
 mod keys;
@@ -38,7 +38,8 @@ use crate::focus::{ask_to_be_seen, takes_press, track};
 
 pub use crate::field_words::{word_end, word_start};
 use crate::placed_line::PlacedLine;
-use crate::{Accessible, AutomationId, appearance, metrics};
+use crate::{Accessible, AutomationId, appearance, field_look, metrics};
+pub(crate) use units::units_within;
 use units::{Cap, DEFAULT_MAX, across, offset_from_utf16, offset_to_utf16, one_line};
 pub use units::{boundary, clamp_insert, span};
 
@@ -733,41 +734,17 @@ impl Element for TextLine {
         } else {
             (field.drawn(), t.text)
         };
-        // Runs split at the selection (the Windows highlight: white on the system
-        // blue, only while focused) and at the IME composition (underlined).
+        // The selection shows only while focused.
         let selected = (field.focused && !empty).then(|| field.places(&field.selection, &shown));
         let marked = field.marked.as_ref().map(|own| field.places(own, &shown));
-        let mut cuts = vec![0, shown.len()];
-        for r in selected.iter().chain(marked.iter()) {
-            cuts.extend([r.start, r.end]);
-        }
-        cuts.sort_unstable();
-        cuts.dedup();
-        let runs: Vec<TextRun> = cuts
-            .windows(2)
-            .filter(|w| w[1] > w[0])
-            .map(|w| {
-                let inside = |r: &Option<Range<usize>>| {
-                    r.as_ref().is_some_and(|r| r.start <= w[0] && w[1] <= r.end)
-                };
-                TextRun {
-                    len: w[1] - w[0],
-                    font: font.clone(),
-                    color: if inside(&selected) {
-                        gpui::white()
-                    } else {
-                        color
-                    },
-                    background_color: None,
-                    underline: inside(&marked).then_some(gpui::UnderlineStyle {
-                        thickness: px(1.0),
-                        color: Some(t.text),
-                        wavy: false,
-                    }),
-                    strikethrough: None,
-                }
-            })
-            .collect();
+        let colors = (color, t.text);
+        let runs = field_look::runs(
+            shown.len(),
+            &font,
+            colors,
+            selected.as_ref(),
+            marked.as_ref(),
+        );
         let line = window
             .text_system()
             .shape_line(shown.clone(), m.px(field.size), &runs, None);
@@ -845,9 +822,7 @@ impl Element for TextLine {
         }
         let line_height = bounds.size.height;
         window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
-            for selection in &prepared.selection {
-                window.paint_quad(fill(*selection, gpui::rgb(0x0078d7)));
-            }
+            field_look::paint_selection(&prepared.selection, window);
             let line = &prepared.line;
             line.paint(prepared.origin, line_height, window, cx);
             if let Some(caret) = prepared.caret {
