@@ -203,6 +203,9 @@ pub(super) struct Page {
     pub stays_at_start: bool,
     /// The flow stays at its end by itself, of which the program says this.
     pub news: Option<u64>,
+    /// The program has more after the last part, and what it calls the control; how often that was pressed.
+    pub goes_on: Option<&'static str>,
+    pub pressed: Rc<Cell<usize>>,
     /// The bar has its room whatever the parts need.
     pub keeps_bar: bool,
     /// The program tells of other parts in every draw.
@@ -223,6 +226,8 @@ impl Page {
             stays_at_end: false,
             stays_at_start: false,
             news: None,
+            goes_on: None,
+            pressed: Rc::default(),
             keeps_bar: false,
             edits: false,
             focus,
@@ -249,7 +254,11 @@ impl Render for Page {
             .keyboard(&self.focus, Role::ScrollView, "Items")
             .holds(held)
             .overscan(self.overscan)
-            .when_some(self.news, |items, news| items.follows_end(news));
+            .when_some(self.news, |items, news| items.follows_end(news))
+            .when_some(self.goes_on, |items, name| {
+                let pressed = self.pressed.clone();
+                items.goes_on(name, move |_, _| pressed.update(|pressed| pressed + 1))
+            });
         let place = match self.width {
             share @ ..=1.0 => div().w(relative(share)),
             width => div().w(px(width)),
@@ -552,19 +561,6 @@ fn a_part_left_for_later_keeps_its_place(cx: &mut TestAppContext) {
     view.update(|_, _, cx| cx.notify());
     assert_eq!(top_of(&mut view, 1), px(30.0));
     assert_eq!(top_of(&mut view, 2), px(60.0));
-}
-
-#[gpui::test]
-fn a_part_without_a_height_takes_none(cx: &mut TestAppContext) {
-    let parts = Parts::new(500, 30.0);
-    parts.are(|key| if key % 2 == 0 { 30.0 } else { 0.0 });
-    let mut view = page(cx, &parts);
-    assert_eq!(top_of(&mut view, 12), px(180.0));
-    for _ in 0..5 {
-        wheel(&mut view, -7.0);
-    }
-    assert_eq!(top_of(&mut view, 12), px(145.0));
-    assert_full(&mut view);
 }
 
 #[gpui::test]

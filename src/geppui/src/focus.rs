@@ -84,6 +84,11 @@ impl ControlFocus {
         &self.handle
     }
 
+    /// Whether Tab stops at the control.
+    pub(crate) fn is_tab_stop(&self) -> bool {
+        self.tab_stop
+    }
+
     /// The handle, as the control tracks it.
     pub(crate) fn tracked(self) -> FocusHandle {
         self.handle.tab_stop(self.tab_stop)

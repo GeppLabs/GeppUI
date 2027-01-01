@@ -204,7 +204,9 @@ impl Element for FlowBody {
         let asked = asked.map(|asked| self.show(asked, bounds, window));
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
         let end = self.end.as_ref().filter(|_| !each.is_empty());
-        let end = end.filter(|end| !self.state.0.borrow_mut().sees_the_end(end.news));
+        let end = end.filter(|end| {
+            end.goes_on.is_some() || !self.state.0.borrow_mut().sees_the_end(end.news)
+        });
         let to_end = end.map(|end| to_the_end(end, &self.state, bounds, window, cx));
         if let Some(asked) = asked.or(before) {
             window.request_autoscroll(asked);
@@ -238,6 +240,12 @@ impl Element for FlowBody {
             }
         });
     }
+}
+
+/// `top`, CSS pixels from that of a view at `view`, moved to the next whole pixel of the screen.
+fn on_a_pixel(top: f64, (view, scale): (Pixels, f32), window: &Window) -> f64 {
+    let there = window.pixel_snap(view + px(top as f32 * scale));
+    f64::from(f32::from(there - view) / scale)
 }
 
 impl FlowBody {
@@ -293,7 +301,7 @@ impl FlowBody {
             None => (Vec::new(), 0.0, true),
         };
         self.state.0.borrow_mut().end(placed, top);
-        let each = self.with_marks(&mut building, count);
+        let each = self.with_marks(&mut building, count, (bounds.top(), scale));
         let mut each = building.groups.gather(each, 0, scale);
         self.ask_for_another(bounds, laid_out_for, (whole, waits), window);
         groups::prepaint(&mut each, (bounds, 0.0, scale), window, cx);
@@ -301,19 +309,33 @@ impl FlowBody {
     }
 
     /// The parts that were built, in their order, with two marks wherever some are left out in which
-    /// Tab would stop.
-    fn with_marks(&self, building: &mut Building<'_>, count: usize) -> Vec<Placed> {
+    /// Tab would stop. `view` is where the top of the view is, and the scale.
+    ///
+    /// A part begins where the one before it ends, and on a whole pixel of the screen where that one is
+    /// left out. One without a height, which is not built, is as if it were not there. One that was built
+    /// is as high as whole pixels, so two that touch have one edge. By itself each would go to the pixel
+    /// next to it, and a scroll of half a pixel would part some of them. What is left out is as high as the
+    /// program says, which may be no whole pixels.
+    fn with_marks(
+        &self,
+        building: &mut Building<'_>,
+        count: usize,
+        view: (Pixels, f32),
+    ) -> Vec<Placed> {
         let built = std::mem::take(&mut building.built);
         let own = &mut *self.state.0.borrow_mut();
         own.marks.begin();
         let mut each: Vec<Placed> = Vec::with_capacity(built.len() + 2);
-        let mut next = 0;
+        let (mut next, mut end) = (0, None);
         let there = built.into_iter().filter_map(|(index, built)| {
             let element = built.element?;
             Some((index, Some((built.key, built.groups, element))))
         });
         for (index, part) in there.chain([(count, None)]) {
-            let top = own.heights.top(index) - own.scroll;
+            let touches = index == next || own.heights.next_high(next) == Some(index);
+            let top = end.filter(|_| touches).unwrap_or_else(|| {
+                on_a_pixel(own.heights.top(index) - own.scroll, view, building.window)
+            });
             if let Some(gap) = building.gap(next, index) {
                 // What the parts at both of its sides are in, it is in too.
                 let sides = each.last().zip(part.as_ref());
@@ -331,12 +353,16 @@ impl FlowBody {
                     });
                 }
             }
-            each.extend(part.map(|(key, groups, element)| Placed {
-                key: Some(key),
-                groups,
-                top,
-                height: own.heights.height(index),
-                element,
+            each.extend(part.map(|(key, groups, element)| {
+                let height = own.heights.height(index);
+                end = Some(top + height);
+                Placed {
+                    key: Some(key),
+                    groups,
+                    top,
+                    height,
+                    element,
+                }
             }));
             next = index + 1;
         }

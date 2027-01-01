@@ -5,84 +5,20 @@ use std::rc::Rc;
 
 use gpui::{
     App, ClickEvent, Hsla, InteractiveElement, IntoElement, ParentElement, RenderOnce,
-    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder,
+    SharedString, Styled, Window, div, prelude::FluentBuilder,
 };
 
 use crate::focus::ControlFocus;
-use crate::pressable::{ClickHandler, FocusRing, pressable, tooltip};
+use crate::pressable::{ClickHandler, FocusRing, pressable};
 pub use crate::pressable::{
     HoverState, drag_over_listener, hover_listener, hover_state, press_listener, tooltip_view,
 };
 #[cfg(any(test, feature = "test-support", feature = "automation"))]
 pub use crate::pressable::{probe_hover, probed_hover};
-use crate::{Ring, css_weight, icon, metrics};
+use crate::{css_weight, icon, metrics};
+pub use titled::{Titled, titled};
 
-/// A host element with a `title`-like tooltip: hidden after a press, or while a drag passes
-/// over it, until the pointer leaves (see [`IconButton`]). The element must not set its own
-/// hover listener.
-#[derive(IntoElement)]
-pub struct Titled {
-    element: gpui::Stateful<gpui::Div>,
-    key: SharedString,
-    text: Option<SharedString>,
-    still: bool,
-    ring: Ring,
-}
-
-/// Wraps `element` with the tooltip `text` (none: the element is returned unchanged).
-pub fn titled(
-    element: gpui::Stateful<gpui::Div>,
-    key: impl Into<SharedString>,
-    text: Option<SharedString>,
-) -> Titled {
-    Titled {
-        element,
-        key: key.into(),
-        text,
-        still: false,
-        ring: Ring::default(),
-    }
-}
-
-impl Titled {
-    /// The hover only shows the tooltip: no eased progress, so the element asks for no frame
-    /// as the pointer comes and goes (a list's rows, which may change under a resting
-    /// pointer as the list scrolls).
-    pub fn still(mut self) -> Self {
-        self.still = true;
-        self
-    }
-
-    /// The focus ring of the element, which shows none by itself ([`Ring::of`]).
-    pub fn ring(mut self, ring: Ring) -> Self {
-        self.ring = ring;
-        self
-    }
-}
-
-impl RenderOnce for Titled {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let Some(text) = self.text.filter(|t| !t.is_empty()) else {
-            return self.ring.around(self.element);
-        };
-        let (state, _, _) = hover_state(&self.key, window, cx);
-        let quiet = state.read(cx).pressed;
-        let element = self
-            .element
-            .on_hover(crate::pressable::hover_listener_with(
-                state.clone(),
-                self.still,
-            ))
-            .on_any_mouse_down(press_listener(state.clone()))
-            .on_mouse_move(drag_over_listener(state));
-        let element = if quiet {
-            element
-        } else {
-            element.tooltip(tooltip(text, None))
-        };
-        self.ring.around(element)
-    }
-}
+mod titled;
 
 /// Square icon button (`.ui-icon-button`): 32px box, 8px radius, 20px icon by default.
 #[derive(IntoElement)]
@@ -294,7 +230,7 @@ impl RenderOnce for IconButton {
 /// bare `.ui-button` ([`Button::plain`]).
 #[derive(IntoElement)]
 pub struct Button {
-    id: SharedString,
+    pub(crate) id: SharedString,
     label: Option<SharedString>,
     icon: Option<(SharedString, f32)>,
     width: Option<f32>,
@@ -321,8 +257,12 @@ pub struct Button {
     expanded: Option<bool>,
     /// `max-width` with `min-width: 0`: shrinks in a flex row, the label ends with "…".
     max_width: Option<f32>,
+    /// It is no wider than its line.
+    fits: bool,
+    /// It looks disabled and is reported as it, and keeps the focus.
+    waits: bool,
     on_click: Option<ClickHandler>,
-    focus: Option<ControlFocus>,
+    pub(crate) focus: Option<ControlFocus>,
 }
 
 /// A 36px tool button with the given id and no label or icon yet.
@@ -349,6 +289,8 @@ pub fn button(id: impl Into<SharedString>) -> Button {
         description: None,
         expanded: None,
         max_width: None,
+        fits: false,
+        waits: false,
         on_click: None,
         focus: None,
     }
@@ -467,9 +409,21 @@ impl Button {
         self.focus = Some(handle.into());
         self
     }
-    /// With the id of what it is in before its own.
+    /// It is no wider than the line that it is in, whatever its width and its label are.
+    pub(crate) fn fits(mut self) -> Self {
+        self.fits = true;
+        self
+    }
+    /// Whether the button does nothing yet, with the look of a disabled one and the focus of any. What it
+    /// is in refuses a press.
+    pub(crate) fn waits(mut self, waits: bool) -> Self {
+        self.waits = waits;
+        self
+    }
+    /// With the id of what it is in before its own, so that no two pairs give the same: in the first part no `:`
+    /// stands before another one, so the first `::` is where the second begins.
     pub(crate) fn within(mut self, id: &str) -> Self {
-        self.id = format!("{id}-{}", self.id).into();
+        self.id = format!("{}::{}", id.replace(':', ":."), self.id).into();
         self
     }
 }
@@ -508,6 +462,7 @@ impl RenderOnce for Button {
             .description(self.description.clone())
             .tooltip(self.tooltip.clone())
             .disabled(self.disabled)
+            .waits(self.waits)
             .toggled(self.pressed)
             .expanded(self.expanded)
             .focus(self.focus.clone())
@@ -515,7 +470,10 @@ impl RenderOnce for Button {
             .track_hover()
             .click_handler(self.on_click.clone())
             .build(window, cx);
-        let (hovered, progress) = (state.hovered && !self.disabled, state.progress);
+        let (hovered, progress) = match self.waits {
+            true => (false, 0.0),
+            false => (state.hovered && !self.disabled, state.progress),
+        };
         let pressed = self.pressed == Some(true);
         let inherited = self.foreground.unwrap_or(t.text);
         let (mut icon_color, mut inset) = (None, None);
@@ -591,14 +549,13 @@ impl RenderOnce for Button {
                         .scale(scale),
                 )
             })
-            .when_some(self.max_width, |el, w| {
-                el.max_w(m.px(w))
-                    .flex_shrink(1.0)
-                    .min_w_0()
-                    .overflow_hidden()
+            .when(self.fits, |el| el.max_w_full())
+            .when_some(self.max_width, |el, w| el.max_w(m.px(w)))
+            .when(self.fits || self.max_width.is_some(), |el| {
+                el.flex_shrink(1.0).min_w_0().overflow_hidden()
             })
             .when_some(self.label.clone(), |el, label| {
-                if self.max_width.or(self.width).is_some() {
+                if self.fits || self.max_width.or(self.width).is_some() {
                     el.child(within(&self.id, label))
                 } else {
                     el.child(label)

@@ -11,10 +11,12 @@ use gpui::{
 
 use crate::editor::words::{blank, unseen, unseen_in};
 use crate::metrics::Metrics;
+use crate::signs::{OVER_MAX, no_width, over};
 
 /// `text` as it is to be shown when it comes from outside and is one line, such as a file's name:
 /// each character of it in its own place. One that is not seen and could move, cover or hide the
-/// others ([`unseen_in`]) is a mark, U+FFFD; a tab stays. A line break is a mark too.
+/// others ([`unseen_in`]) is a mark, U+FFFD; a tab stays. A line break is a mark too, and so is each
+/// one over or under a letter that has four already: more of them would cover the lines around.
 ///
 /// It is one character for one, so a place counted in characters is the same in both. In bytes it
 /// is not: a control character takes one or two, U+061C and U+070F two, U+1D159 four, and the mark
@@ -24,9 +26,8 @@ pub fn own_order(text: impl Into<SharedString>) -> SharedString {
     if !text.contains(raw) {
         return text;
     }
-    let mut shown = String::with_capacity(text.len());
-    mark(&text, |_, _| false, &mut shown);
-    shown.into()
+    let shown = marked(&text, std::iter::once(text.as_ref()), |_, _| false);
+    shown.unwrap_or(text)
 }
 
 /// [`own_order`] for a text of more than one line, such as a commit's message: its line breaks
@@ -37,26 +38,51 @@ pub fn own_lines(text: impl Into<SharedString>) -> SharedString {
         return text;
     }
     let stays = |c, rest: &str| c == '\n' || (c == '\r' && rest.starts_with('\n'));
-    let mut shown = String::with_capacity(text.len());
-    for line in text.split_inclusive('\n') {
-        mark(line, stays, &mut shown);
-    }
-    shown.into()
+    let shown = marked(&text, text.split_inclusive('\n'), stays);
+    shown.unwrap_or(text)
 }
 
 /// Whether a text with `c` in it has to be looked at: any other one is shown as it is.
 fn raw(c: char) -> bool {
-    c != '\t' && (unseen(c) || blank(c))
+    c != '\t' && (unseen(c) || blank(c) || (!c.is_ascii() && over(c)))
 }
 
-/// Puts `line` into `shown` with a mark for each character that is not to be drawn as it is
-/// ([`unseen_in`]) but a tab and those that stay: `stays` gets a character and what follows it.
-fn mark(line: &str, stays: impl Fn(char, &str) -> bool, shown: &mut String) {
-    let unseen = unseen_in(line);
-    for (at, c) in line.char_indices() {
-        let mark = c != '\t' && unseen(c) && !stays(c, &line[at + c.len_utf8()..]);
-        shown.push(if mark { '\u{fffd}' } else { c });
+/// `text`, which is these `lines`, with a mark for each character that is not to be drawn as it is
+/// ([`unseen_in`]) but a tab and those that stay, and for each past [`OVER_MAX`] over one letter. None when
+/// there is no such character. `stays` gets a character and what follows it in its line.
+///
+/// What nobody sees begins no letter: the count goes on over it.
+fn marked<'a>(
+    text: &str,
+    lines: impl Iterator<Item = &'a str>,
+    stays: impl Fn(char, &str) -> bool,
+) -> Option<SharedString> {
+    let mut shown = String::new();
+    // Where the line begins, and up to where the text is in `shown`.
+    let (mut start, mut done) = (0, 0);
+    for line in lines {
+        let unseen = unseen_in(line);
+        let mut marks = 0;
+        for (at, c) in line.char_indices() {
+            if over(c) {
+                marks += 1;
+            } else if !no_width(c) && !blank(c) {
+                marks = 0;
+            }
+            let after = at + c.len_utf8();
+            let is_unseen = c != '\t' && unseen(c) && !stays(c, &line[after..]);
+            if is_unseen || (over(c) && marks > OVER_MAX) {
+                shown.push_str(&text[done..start + at]);
+                shown.push('\u{fffd}');
+                done = start + after;
+            }
+        }
+        start += line.len();
     }
+    (done > 0).then(|| {
+        shown.push_str(&text[done..]);
+        shown.into()
+    })
 }
 
 /// A single-line label with letter spacing; build it with [`spaced_text`].
@@ -278,6 +304,50 @@ mod tests {
             assert_eq!(own_order(text), text);
             assert_eq!(own_lines(text), text);
         }
+    }
+
+    /// A word of Burmese has four. What nobody sees between them begins no other letter.
+    #[test]
+    fn a_fifth_mark_over_a_letter_is_shown_as_one() {
+        let word = "\u{101b}\u{103d}\u{103e}\u{1036}\u{1037}";
+        assert_eq!(own_order(word), word);
+        let four = "e\u{301}\u{302}\u{303}\u{304}";
+        let more = format!("{four}\u{305}\u{306}x\u{301}");
+        assert_eq!(own_order(more), format!("{four}\u{fffd}\u{fffd}x\u{301}"));
+        for hidden in ['\u{200b}', '\u{200c}', '\u{200d}', '\u{2060}'] {
+            let text = format!("{four}{hidden}\u{305}");
+            assert_eq!(own_order(text), format!("{four}{hidden}\u{fffd}"));
+        }
+        // What says how a picture looks is a mark over it too.
+        assert_eq!(
+            own_order(format!("{four}\u{fe0f}")),
+            format!("{four}\u{fffd}")
+        );
+        // Nor does a letter of which nothing is seen.
+        for blank in ['\u{115f}', '\u{1160}', '\u{3164}', '\u{ffa0}', '\u{2800}'] {
+            let text = format!("{four}{blank}\u{305}");
+            assert_eq!(own_order(text), format!("{four}{blank}\u{fffd}"));
+        }
+        let lines = format!("{four}\n\u{305}");
+        assert_eq!(own_lines(lines.clone()), lines);
+    }
+
+    /// A name with a mark over a letter is asked about at each draw, and most often nothing in it changes.
+    #[test]
+    fn a_text_that_is_shown_as_it_is_is_not_copied() {
+        // Long enough to have a place of its own, which a short one has not.
+        let long = "Jose\u{301} \u{3164}".repeat(20);
+        let text = gpui::SharedString::from(format!("{long}\n{long}"));
+        let own = own_lines(text.clone());
+        assert_eq!(own, text);
+        assert_eq!(own.as_ptr(), text.as_ptr());
+        let name = gpui::SharedString::from(long);
+        assert_eq!(own_order(name.clone()).as_ptr(), name.as_ptr());
+        // One of its characters is a mark, and what is around it stays.
+        assert_eq!(
+            own_order("e\u{301}\u{202e}e\u{301}"),
+            "e\u{301}\u{fffd}e\u{301}"
+        );
     }
 
     /// Such a letter does what U+200E does where the text has a right-to-left one.

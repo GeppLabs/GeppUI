@@ -9,7 +9,7 @@ const SLACK: Pixels = px(0.5);
 
 /// What of something that scrolls has been in view: each part of it once, in whatever order.
 #[derive(Default)]
-pub(super) struct Seen {
+pub(crate) struct Seen {
     is_all: bool,
     /// How large it was when it was last drawn, and how high the room that it was drawn in.
     size: Option<Size<Pixels>>,
@@ -20,19 +20,19 @@ pub(super) struct Seen {
 
 impl Seen {
     /// Whether all of it was in view. It stays so, also when it is out of view again.
-    pub(super) fn is_all(&self) -> bool {
+    pub(crate) fn is_all(&self) -> bool {
         self.is_all
     }
 
     /// Nothing of it was.
-    pub(super) fn forget(&mut self) {
+    pub(crate) fn forget(&mut self) {
         *self = Self::default();
     }
 
     /// It is drawn at `place`, and in view where `room` is. Says whether this frame showed the last
     /// of it. One that is laid out in another way before that, or in less room, is seen from the
     /// beginning.
-    pub(super) fn sees(&mut self, place: Bounds<Pixels>, room: Bounds<Pixels>) -> bool {
+    pub(crate) fn sees(&mut self, place: Bounds<Pixels>, room: Bounds<Pixels>) -> bool {
         if self.is_all {
             return false;
         }

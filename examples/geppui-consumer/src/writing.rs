@@ -1,6 +1,6 @@
 //! A message that is written and sent: Enter sends it, Shift with Enter starts a line, and what was sent
 //! is above.
-use geppui::{TextArea, TextAreaEvent, bubble, own_lines};
+use geppui::{TextArea, TextAreaEvent, area_frame, bubble, button, own_lines};
 use gpui::{
     AppContext, Context, Entity, IntoElement, ParentElement, Render, SharedString, Styled, Window,
     div,
@@ -51,10 +51,17 @@ impl Writing {
 
 impl Render for Writing {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (t, m) = (geppui::theme(cx), geppui::metrics(window, cx));
-        // What was pasted in it can move what is beside it: here each character has its own place.
+        let m = geppui::metrics(window, cx);
+        // What was pasted in it can hide something: it is shown as the area shows it.
         let sent = self.sent.clone().map(own_lines);
         let sent = sent.map(|text| bubble("sent", "Mensagem enviada").child(text));
+        let message = self.message.clone();
+        let send = button("send")
+            .label("Enviar")
+            .primary()
+            .on_click(move |_, _, cx| {
+                message.update(cx, |message, cx| message.submit(cx));
+            });
         let says = self.says.clone().map(|text| div().child(text));
         div()
             .w(m.px(320.0))
@@ -62,14 +69,7 @@ impl Render for Writing {
             .flex_col()
             .gap(m.px(8.0))
             .children(sent)
-            .child(
-                div()
-                    .border(m.border(1.0))
-                    .border_color(t.border)
-                    .rounded(m.px(8.0))
-                    .p(m.px(8.0))
-                    .child(self.message.clone()),
-            )
+            .child(area_frame(&self.message).below(div().flex().justify_end().child(send)))
             .children(says)
     }
 }

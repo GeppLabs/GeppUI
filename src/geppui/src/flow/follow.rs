@@ -15,12 +15,17 @@ use crate::{focus, fonts, icon, labels, metrics, pressable, theme};
 const HEIGHT: f32 = 32.0;
 const AWAY: f32 = 12.0;
 
+/// The name of the control where the program has more after the last part, and what a press does.
+pub(super) type GoesOn = (SharedString, Rc<dyn Fn(&mut Window, &mut App)>);
+
 /// What a program says of the end of a flow that stays there, for a frame.
 pub(super) struct End {
     /// The id of the control that goes there.
     pub id: SharedString,
     /// A number that is another one when something came there.
     pub news: u64,
+    /// The last part is not the end ([`super::Flow::goes_on`]).
+    pub goes_on: Option<GoesOn>,
     /// The flow's own focus, which has the keyboard after the control is gone with it.
     pub own: Option<FocusHandle>,
 }
@@ -62,11 +67,17 @@ impl FlowState {
         own.follow.hears.is_some() && goes_there.unwrap_or(own.follow.stays)
     }
 
-    /// The program asks in this frame whether the flow stays at its end.
-    pub(super) fn follow(&self, asks: bool, cx: &mut App) {
+    /// In this frame the program says something of the end, or nothing (`has_end`), and that there is
+    /// more after it (`goes_on`).
+    pub(super) fn follow(&self, has_end: bool, goes_on: bool, cx: &mut App) {
         let mut own = self.0.borrow_mut();
-        if !asks {
-            own.follow = Follow::default();
+        if !has_end || goes_on {
+            // Nobody hears where a press ends in a flow without an end.
+            let held = own.follow.held.filter(|_| has_end);
+            own.follow = Follow {
+                held,
+                ..Follow::default()
+            };
         } else if own.follow.hears.is_none() {
             // Where the first frame shows the end, the person is there.
             own.follow.comes = true;
@@ -115,8 +126,13 @@ pub(super) fn to_the_end(
 ) -> AnyElement {
     let (m, t, view) = (metrics(window, cx), theme(cx), window.current_view());
     let says = labels(cx);
-    let (name, below) = (says.to_the_end.clone(), says.new_below.clone());
-    let is_new = state.0.borrow().follow.seen != Some(end.news);
+    let below = says.new_below.clone();
+    let (name, press) = match end.goes_on.clone() {
+        Some((name, press)) => (name, Some(press)),
+        None => (says.to_the_end.clone(), None),
+    };
+    // Where the program has more, it knows that the person does not see it.
+    let is_new = press.is_none() && state.0.borrow().follow.seen != Some(end.news);
     let id: SharedString = format!("{}-to-end", end.id).into();
     let (own, state) = (end.own.clone(), state.clone());
     let control = focus::handle(id.clone(), window, cx);
@@ -126,7 +142,10 @@ pub(super) fn to_the_end(
         .tooltip(Some(name))
         .hover_style(move |style| style.bg(t.control_hover))
         .on_click(move |_, window, cx| {
-            state.scroll_to_end();
+            match &press {
+                Some(press) => press(window, cx),
+                None => state.scroll_to_end(),
+            }
             if let Some(own) = own.as_ref().filter(|_| control.is_focused(window)) {
                 window.focus(own, cx);
             }

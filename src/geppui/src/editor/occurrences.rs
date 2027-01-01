@@ -9,18 +9,25 @@ use super::state::{Document, Selection};
 
 /// Matches found at most.
 pub const LIMIT: usize = 999;
-/// Longest selection highlighted (`selectionHighlightMaxLength`, UTF-16 units).
+/// Longest selection highlighted, and longest word whose occurrences are, in UTF-16 units. A longer one is no name
+/// that somebody looks for.
 pub const SELECTION_MAX: usize = 200;
 
 /// The word whose occurrences show for `selection`: the word at its start, when the
-/// selection lies on one line inside or around that one word (`WordHighlighter._run`).
+/// selection lies on one line inside or around that one word, of at most [`SELECTION_MAX`] units.
 pub fn occurrence_word(doc: &Document, selection: Selection) -> Option<Range<usize>> {
     let b = doc.buffer();
     if b.line_of(selection.start()) != b.line_of(selection.end()) {
         return None;
     }
     let word = doc.word_at(selection.start())?;
-    (word.start <= selection.start() && word.end >= selection.end()).then_some(word)
+    let is_around = word.start <= selection.start() && word.end >= selection.end();
+    // A unit is at most three bytes: a word with more than that is not counted in each frame.
+    if !is_around || word.len() > SELECTION_MAX * 3 {
+        return None;
+    }
+    let is_short = utf16_len(&doc.text()[word.clone()]) <= SELECTION_MAX;
+    is_short.then_some(word)
 }
 
 /// The textual occurrences of [`occurrence_word`] (whole words, matching case).
@@ -114,6 +121,21 @@ mod tests {
             None,
             "two lines"
         );
+    }
+
+    /// Of a line that is one word, such as a file in one line, nobody looks for the other ones.
+    #[test]
+    fn a_word_without_an_end_has_no_occurrences() {
+        // Two bytes, and three, the most that a unit has.
+        for letter in ["\u{e9}", "\u{1e03}"] {
+            let found = |units: usize| {
+                let word = letter.repeat(units);
+                let doc = Document::new(&format!("{word} {word}"));
+                word_occurrences(&doc, Selection::caret(1)).map(|found| found.len())
+            };
+            assert_eq!(found(SELECTION_MAX), Some(2), "units, not bytes");
+            assert_eq!(found(SELECTION_MAX + 1), None);
+        }
     }
 
     #[test]

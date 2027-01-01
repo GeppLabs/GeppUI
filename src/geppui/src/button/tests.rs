@@ -64,3 +64,24 @@ fn a_label_that_fits_is_in_the_middle(cx: &mut TestAppContext) {
     let free = view.bounds("free").size.width;
     assert_eq!(view.bounds("widest").size.width, free);
 }
+
+/// Two cards can have ids of which one begins as the other, and their buttons too.
+#[test]
+fn a_button_within_another_id_shares_its_own_with_nobody() {
+    let pairs = [
+        ("a", "b-c"),
+        ("a-b", "c"),
+        ("a", "b::c"),
+        ("a::b", "c"),
+        ("a:", ":c"),
+        ("a", "::c"),
+        ("a::", "c"),
+        ("a:.", "c"),
+        ("a", ".::c"),
+    ];
+    let ids = pairs.map(|(card, own)| button(own).within(card).id);
+    for (at, id) in ids.iter().enumerate() {
+        assert!(!ids[..at].contains(id), "{id} of {:?}", pairs[at]);
+    }
+    assert_eq!(ids[0], "a::b-c");
+}

@@ -13,7 +13,7 @@ use gpui::{
 
 use super::{TextArea, TextAreaEvent};
 use crate::keymap::text_area::Submit;
-use crate::testing::ViewTest;
+use crate::testing::{ViewTest, counted};
 
 /// The area in a column of a height, and a button after it.
 pub(super) struct Page {
@@ -540,6 +540,21 @@ fn it_is_the_same_area_under_another_id(cx: &mut TestAppContext) {
     assert_eq!(caret(&view), "one tw-|o");
     view.press("ctrl-z ctrl-z");
     assert_eq!(text(&view), "one");
+}
+
+/// The program says something else in an empty area, and nothing else in it is drawn again.
+#[gpui::test]
+fn another_placeholder_is_drawn(cx: &mut TestAppContext) {
+    let mut view = page(&mut counted(cx), |area| area.placeholder("Write"));
+    for (text, lines) in [("Write, or stop the answer", 1), ("Write", 1), ("Write", 0)] {
+        let before = view.shaped_lines();
+        area(&mut view, |area, _, cx| {
+            area.set_placeholder(text);
+            cx.notify();
+        });
+        assert_eq!(view.shaped_lines() - before, lines, "{text}");
+    }
+    assert_eq!(text(&view), "");
 }
 
 #[gpui::test]

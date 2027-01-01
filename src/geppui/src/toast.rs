@@ -1,11 +1,12 @@
 //! Transient status toast: centred at the bottom of the window,
-//! `bottom_offset` CSS pixels above it, surface colours, 10px radius, no hit testing.
+//! `bottom_offset` CSS pixels above it, surface colours, 10px radius. A press on it goes to nothing
+//! that is under it, and a press beside it goes to what is there. The wheel scrolls what is under it.
 //! Assistive technology says its message, after what is being said, when the toast comes and
 //! when the message changes, unless the program asks otherwise ([`Toast::announce`]). The host
 //! decides the lifetime (3.2s is typical).
 use gpui::{
-    App, FontWeight, IntoElement, ParentElement, RenderOnce, SharedString, Styled, TextRun, Window,
-    div, rgba,
+    App, FontWeight, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
+    Styled, TextRun, Window, div, rgba,
 };
 
 use crate::{Announce, AutomationId, Band, Shadow, layer, metrics};
@@ -91,6 +92,7 @@ impl RenderOnce for Toast {
                     self.announce.show(
                         div()
                             .automation_id(self.id)
+                            .block_mouse_except_scroll()
                             .w(gpui::px(width))
                             .px(m.px(16.0))
                             .py(m.px(10.0))

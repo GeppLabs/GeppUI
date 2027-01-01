@@ -6,7 +6,7 @@ use std::time::Duration;
 use gpui::{
     AnyElement, App, Context, Div, InteractiveElement, IntoElement, KeyDownEvent, Modifiers,
     MouseButton, ParentElement, Pixels, Point, Render, Styled, TestAppContext, Window, div, point,
-    px,
+    prelude::FluentBuilder, px,
 };
 
 use super::{Card, card};
@@ -72,18 +72,18 @@ fn press_at<V: Render>(view: &mut ViewTest<V>, at: Point<Pixels>) {
 fn a_card_that_comes_under_the_pointer_takes_no_press_at_once(cx: &mut TestAppContext) {
     let (mut view, pressed) = cards(cx, &["one"]);
     view.advance(NOT_YET + REST);
-    view.hover("one-yes");
-    let at = view.bounds("one-yes").center();
+    view.hover("one::yes");
+    let at = view.bounds("one::yes").center();
     view.update(|page, _, cx| {
         page.shown = vec!["two"];
         cx.notify();
     });
-    assert!(view.bounds("two-yes").contains(&at));
+    assert!(view.bounds("two::yes").contains(&at));
     let looks = view.elements();
     press_at(&mut view, at);
     // Nor by a key.
     view.update(|_, window, cx| layers::focus_next(window, cx));
-    assert_eq!(view.focused_control().as_deref(), Some("two-yes"));
+    assert_eq!(view.focused_control().as_deref(), Some("two::yes"));
     view.press("enter space");
     view.advance(NOT_YET);
     press_at(&mut view, at);
@@ -108,12 +108,12 @@ fn a_card_that_comes_under_the_pointer_takes_no_press_at_once(cx: &mut TestAppCo
 fn a_card_that_moves_takes_no_press_at_once(cx: &mut TestAppContext) {
     let (mut view, pressed) = cards(cx, &["one", "two"]);
     view.advance(NOT_YET + REST);
-    let at = view.bounds("one-yes").center();
+    let at = view.bounds("one::yes").center();
     view.update(|page, _, cx| {
         page.shown = vec!["two"];
         cx.notify();
     });
-    assert!(view.bounds("two-yes").contains(&at));
+    assert!(view.bounds("two::yes").contains(&at));
     press_at(&mut view, at);
     view.advance(NOT_YET);
     press_at(&mut view, at);
@@ -135,10 +135,10 @@ fn buttons_that_were_cut_off_take_no_press_at_once(cx: &mut TestAppContext) {
         });
     };
     set(&mut view, px(20.0));
-    let at = view.bounds("one-yes").center();
+    let at = view.bounds("one::yes").center();
     view.advance(NOT_YET + REST);
     set(&mut view, px(400.0));
-    assert_eq!(view.bounds("one-yes").center(), at);
+    assert_eq!(view.bounds("one::yes").center(), at);
     press_at(&mut view, at);
     assert!(pressed.borrow().is_empty());
     view.advance(NOT_YET + REST);
@@ -151,10 +151,10 @@ fn buttons_that_were_cut_off_take_no_press_at_once(cx: &mut TestAppContext) {
 fn the_buttons_of_two_cards_are_apart(cx: &mut TestAppContext) {
     let (mut view, pressed) = cards(cx, &["one", "two"]);
     view.advance(NOT_YET + REST);
-    view.click("one-yes");
-    assert_eq!(view.focused_control().as_deref(), Some("one-yes"));
+    view.click("one::yes");
+    assert_eq!(view.focused_control().as_deref(), Some("one::yes"));
     view.press("enter tab");
-    assert_eq!(view.focused_control().as_deref(), Some("two-yes"));
+    assert_eq!(view.focused_control().as_deref(), Some("two::yes"));
     view.press("enter");
     assert_eq!(*pressed.borrow(), ["one", "one", "two"]);
 }
@@ -187,21 +187,38 @@ impl FlowParts for Parts {
 struct Talk {
     state: FlowState,
     parts: Rc<Parts>,
+    /// The program has more after the last part, until the control is pressed.
+    goes_on: bool,
 }
 
 impl Render for Talk {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let talk = flow("talk", &self.state, self.parts.clone()).follows_end(0);
+        let own = cx.entity().downgrade();
+        let talk = talk.when(self.goes_on, |talk| {
+            talk.goes_on("To the latest", move |_, cx| {
+                let _ = own.update(cx, |talk, cx| has_more(talk, false, cx));
+            })
+        });
         let place: Div = div().w(px(300.0)).h(px(200.0));
         place.automation_id("place").child(talk)
     }
+}
+
+fn has_more(talk: &mut Talk, goes_on: bool, cx: &mut Context<Talk>) {
+    talk.goes_on = goes_on;
+    cx.notify();
 }
 
 fn talk(cx: &mut TestAppContext) -> (ViewTest<Talk>, Pressed) {
     let pressed = Pressed::default();
     let parts = Rc::new(Parts(pressed.clone()));
     let state = FlowState::new();
-    let mut view = ViewTest::open(cx, (400.0, 400.0), move |_, _| Talk { state, parts });
+    let mut view = ViewTest::open(cx, (400.0, 400.0), move |_, _| Talk {
+        state,
+        parts,
+        goes_on: false,
+    });
     view.activate();
     (view, pressed)
 }
@@ -212,10 +229,61 @@ fn the_second_press_on_the_control_that_goes_to_the_end_is_none_on_a_card(cx: &m
     view.advance(NOT_YET + REST);
     let at = view.bounds("talk-to-end").center();
     view.click("talk-to-end");
-    assert!(view.bounds("card-yes").contains(&at));
+    assert!(view.bounds("card::yes").contains(&at));
     press_at(&mut view, at);
     assert!(pressed.borrow().is_empty());
     view.advance(NOT_YET + REST);
+    press_at(&mut view, at);
+    assert_eq!(*pressed.borrow(), ["card"]);
+}
+
+/// The control of a flow whose program has more stands over the last part also at the end, and goes when
+/// the program has no more: at a press of it, or by itself. Nothing in the flow moves then.
+#[gpui::test]
+fn a_press_on_the_control_of_more_is_none_on_the_card_below_it(cx: &mut TestAppContext) {
+    for by_itself in [false, true] {
+        let (mut view, pressed) = talk(cx);
+        view.update(|talk, _, cx| {
+            talk.state.scroll_to_end();
+            has_more(talk, true, cx);
+        });
+        view.settle();
+        view.advance(NOT_YET + REST);
+        let (yes, at) = (
+            view.bounds("card::yes"),
+            view.bounds("talk-to-end").center(),
+        );
+        assert!(yes.contains(&at));
+        view.cx().simulate_mouse_move(at, None, Modifiers::none());
+        if by_itself {
+            view.update(|talk, _, cx| has_more(talk, false, cx));
+        } else {
+            press_at(&mut view, at);
+        }
+        view.settle();
+        assert!(!view.exists("talk-to-end"));
+        assert_eq!(view.bounds("card::yes"), yes);
+        press_at(&mut view, at);
+        view.advance(NOT_YET);
+        press_at(&mut view, at);
+        assert!(pressed.borrow().is_empty(), "{by_itself}");
+        view.advance(REST);
+        press_at(&mut view, at);
+        assert_eq!(*pressed.borrow(), ["card"]);
+    }
+}
+
+/// Beside the control the button is as any other.
+#[gpui::test]
+fn beside_the_control_of_more_the_card_takes_a_press(cx: &mut TestAppContext) {
+    let (mut view, pressed) = talk(cx);
+    view.update(|talk, _, cx| {
+        talk.state.scroll_to_end();
+        has_more(talk, true, cx);
+    });
+    view.settle();
+    view.advance(NOT_YET + REST);
+    let at = view.bounds("card::yes").origin + point(px(5.0), px(5.0));
     press_at(&mut view, at);
     assert_eq!(*pressed.borrow(), ["card"]);
 }
@@ -237,10 +305,10 @@ fn the_time_begins_when_the_buttons_come_into_view(cx: &mut TestAppContext) {
     goes_to(&mut view, high);
     let place = view.bounds("place");
     assert!(view.bounds("card").top() < place.bottom());
-    assert!(view.bounds("card-yes").top() >= place.bottom());
+    assert!(view.bounds("card::yes").top() >= place.bottom());
     view.advance(NOT_YET + REST);
     goes_to(&mut view, px(0.0));
-    let at = view.bounds("card-yes").center();
+    let at = view.bounds("card::yes").center();
     press_at(&mut view, at);
     assert!(pressed.borrow().is_empty());
     view.advance(NOT_YET + REST);

@@ -14,6 +14,7 @@ pub mod actions;
 pub mod anchor;
 pub mod announcer;
 mod appearance;
+pub mod area_frame;
 pub mod assets;
 pub mod automation;
 pub mod badge;
@@ -52,6 +53,7 @@ pub mod rich_text;
 pub mod ring;
 pub mod scroll;
 pub mod scrollbar;
+mod seen;
 pub mod segmented;
 pub mod select;
 mod signs;
@@ -80,11 +82,12 @@ pub use appearance::{
     Appearance, Clock, FontFamily, Fonts, appearance, appearance_mut, fonts, init, metrics, now,
     theme,
 };
+pub use area_frame::{AreaFrame, area_frame};
 pub use assets::GeppuiAssets;
 pub use automation::{Accessible, Announce, AutomationId};
 pub use badge::{Badge, badge};
 pub use button::{Button, IconButton, Titled, button, icon_button, titled};
-pub use card::{Bubble, Card, bubble, card};
+pub use card::{Bubble, BubbleSlice, Card, bubble, bubble_slice, card};
 pub use choice::{Choice, Choices, any_of, choices, one_of};
 pub use controls::{Checkbox, Switch, checkbox, switch};
 pub use dialog::{Dialog, dialog};

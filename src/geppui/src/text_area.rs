@@ -12,9 +12,10 @@
 //! - What is typed goes in as far as there is room ([`TextArea::max_units`]), and a paste whole or not at
 //!   all. The program hears by how much a text was too long ([`TextAreaEvent::TooLong`]).
 //!
-//! The program draws the box around it, as around a text field, and subscribes to [`TextAreaEvent`]. The
-//! text leaves the process only through the clipboard, by an explicit copy or cut. To give it the focus, the
-//! program calls `window.focus(&area.focus_handle(cx), cx)`.
+//! The box around it, with the ring of the focus, is [`crate::area_frame`](mod@crate::area_frame), or one
+//! of the program's own. The program subscribes to [`TextAreaEvent`]. The text leaves the process only
+//! through the clipboard, by an explicit copy or cut. To give it the focus, the program calls
+//! `window.focus(&area.focus_handle(cx), cx)`.
 //!
 //! A key lays out again the lines that it changes and those in view, not the text. Among words these are
 //! most often one or two. In a paragraph without blanks, such as one of Han, they can be all that come after
@@ -233,6 +234,12 @@ impl TextArea {
     pub fn relabel(&mut self, label: SharedString, placeholder: impl Into<SharedString>) {
         self.label = Some(label);
         self.placeholder = placeholder.into();
+    }
+
+    /// Replaces the muted text that stands in the area while it is empty. It is seen when the area is drawn
+    /// again, which the caller asks for (`cx.notify()`).
+    pub fn set_placeholder(&mut self, text: impl Into<SharedString>) {
+        self.placeholder = text.into();
     }
 
     /// The text as it is held, with a line feed for each line break. A word that is being composed is in it,

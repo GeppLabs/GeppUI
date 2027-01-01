@@ -1,12 +1,13 @@
 use gpui::{
-    Context, IntoElement, ParentElement, Render, Role, Styled, TestAppContext, Window, div,
-    prelude::FluentBuilder, px,
+    Context, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render,
+    Role, Styled, TestAppContext, Window, div, prelude::FluentBuilder, px,
 };
 
 use super::action_line;
-use crate::AutomationId;
 use crate::automation::Shown;
+use crate::focus::ControlFocus;
 use crate::testing::ViewTest;
+use crate::{AutomationId, button, layers};
 
 /// A line that opens, and says so to the page, or one that does not.
 struct Page {
@@ -95,4 +96,68 @@ fn its_texts_stand_in_their_own_order(cx: &mut TestAppContext) {
         assert_eq!(own.name.as_deref(), Some("Ran a\u{fffd}txt.exe"));
         assert_eq!(own.description.as_deref(), Some("Failed\u{fffd}"));
     }
+}
+
+/// A line between two buttons, with the focus of the page.
+struct Owned {
+    focus: FocusHandle,
+    stops: bool,
+    is_there: bool,
+    heard: usize,
+}
+
+impl Render for Owned {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let heard = cx.listener(|page, _: &bool, _, _| page.heard += 1);
+        let focus = ControlFocus::from(&self.focus).tab_stop(self.stops);
+        let line = action_line("line", "Read a file", "Done").on_toggle(heard);
+        div()
+            .on_key_down(|event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "tab" {
+                    layers::focus_next(window, cx);
+                    cx.stop_propagation();
+                }
+            })
+            .child(button("before").label("Before"))
+            .children(self.is_there.then(|| line.focus(focus)))
+            .child(button("after").label("After"))
+    }
+}
+
+#[gpui::test]
+fn who_owns_its_focus_says_when_it_has_it(cx: &mut TestAppContext) {
+    let mut view = ViewTest::open(cx, (300.0, 200.0), |_, cx| Owned {
+        focus: cx.focus_handle(),
+        stops: false,
+        is_there: true,
+        heard: 0,
+    });
+    view.activate();
+    let set = |view: &mut ViewTest<Owned>, change: fn(&mut Owned)| {
+        view.update(|page, _, cx| {
+            change(page);
+            cx.notify();
+        });
+    };
+    let has_it =
+        |view: &mut ViewTest<Owned>| view.update(|page, window, _| page.focus.is_focused(window));
+    view.click("before");
+    view.press("tab");
+    assert_eq!(view.focused_control().as_deref(), Some("after"));
+    // Tab passes it over, and the page does not.
+    view.update(|page, window, cx| window.focus(&page.focus, cx));
+    assert!(has_it(&mut view));
+    view.press("enter");
+    assert_eq!(view.read(|page, _| page.heard), 1);
+    // Such as scrolled out of what draws only what is in view.
+    set(&mut view, |page| page.is_there = false);
+    assert!(has_it(&mut view));
+    set(&mut view, |page| page.is_there = true);
+    view.press("enter");
+    assert_eq!(view.read(|page, _| page.heard), 2);
+    set(&mut view, |page| page.stops = true);
+    view.click("before");
+    assert!(!has_it(&mut view));
+    view.press("tab");
+    assert!(has_it(&mut view));
 }

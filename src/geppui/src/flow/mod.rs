@@ -226,6 +226,7 @@ pub struct Flow {
     held: Option<usize>,
     overscan: f32,
     news: Option<u64>,
+    goes_on: Option<follow::GoesOn>,
 }
 
 /// The flow `id` of `parts`, with its `state`, in the whole of the place it is in, with the bar of a
@@ -246,6 +247,7 @@ pub fn flow(id: impl Into<SharedString>, state: &FlowState, parts: Rc<dyn FlowPa
         held: None,
         overscan: 0.0,
         news: None,
+        goes_on: None,
     }
 }
 
@@ -303,17 +305,34 @@ impl Flow {
         self.news = Some(news);
         self
     }
+    /// The last part is not the end: the program has more after it that it does not give yet, such as
+    /// the latest messages while a person reads old ones. It is for a flow that [`Flow::follows_end`], and
+    /// without that it changes nothing. The flow stays nowhere then. Its control is there at the end of its
+    /// parts too, is called `name`, and calls `press` where it scrolls otherwise: the program gives the
+    /// rest, and goes to the end of it. The focus goes from the control to the flow, as after any press of
+    /// it by a key. The keys go to the end of what is there. In the first frame without this the flow is as
+    /// one that was not drawn yet: it stays at its end when that is in view.
+    pub fn goes_on(
+        mut self,
+        name: impl Into<SharedString>,
+        press: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.goes_on = Some((name.into(), Rc::new(press)));
+        self
+    }
 }
 
 impl RenderOnce for Flow {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         marks::arrive(&self.state, self.parts.as_ref(), window, cx);
-        self.state.follow(self.news.is_some(), cx);
+        let (has_end, goes_on) = (self.news.is_some(), self.goes_on.is_some());
+        self.state.follow(has_end, goes_on, cx);
         let end = self.news.map(|news| {
             let keyboard = self.frame.keyboard.as_ref();
             follow::End {
                 id: self.frame.id.clone(),
                 news,
+                goes_on: self.goes_on.take(),
                 own: keyboard.map(|(own, ..)| own.handle().clone()),
             }
         });

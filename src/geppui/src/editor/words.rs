@@ -367,6 +367,9 @@ pub(crate) fn lost_blank(before: Option<char>, c: char, after: Option<char>) -> 
 /// picture, or joins or parts two letters of a script that joins them, or says which look a picture or a key
 /// has, or is of the flag of a region. In prose U+00AD and U+200B have none either where one stands alone
 /// between two letters: it says where the word may go on in the next line.
+///
+/// Four marks over or under one letter are drawn. The fifth, and each after it, has a mark of its own, since
+/// the lines are not cut off from each other: it would be drawn over the ones around.
 pub fn document_pictures(line: &str, is_prose: bool) -> impl Fn(usize, char) -> Option<char> {
     let own = pictures(line);
     let has_its_place = move |at: usize, c: char| match c {
@@ -391,9 +394,32 @@ pub fn document_pictures(line: &str, is_prose: bool) -> impl Fn(usize, char) -> 
         let has_a_use = || signs::has_its_use(line, at) || (is_prose && parts_a_word());
         let is_marked = (other_blank(c) && !has_its_place(at, c))
             || (!is_prose && blank(c))
-            || (signs::no_width(c) && !has_a_use());
+            || (signs::no_width(c) && !has_a_use())
+            || (signs::over(c) && has_the_most(line[..at].chars().rev()));
         own(c).or_else(|| is_marked.then_some(char::REPLACEMENT_CHARACTER))
     }
+}
+
+/// How many characters before a mark are looked at for the letter that it is over.
+const FAR: usize = 32;
+
+/// Whether the letter that the characters `before` a mark, from the nearest on, lead back to has
+/// [`signs::OVER_MAX`] marks already: one more would be drawn over the lines around. What nobody sees begins no
+/// other letter. Where so much of it stands before the mark that the letter is further away than [`FAR`], the
+/// answer is yes: no text has that, and a line of it would be read again for each of its marks.
+fn has_the_most(before: impl Iterator<Item = char>) -> bool {
+    let mut marks = 0;
+    for (steps, c) in before.enumerate() {
+        let is_over = signs::over(c);
+        marks += usize::from(is_over);
+        if marks == signs::OVER_MAX || steps == FAR {
+            return true;
+        }
+        if !(is_over || signs::no_width(c) || blank(c)) {
+            return false;
+        }
+    }
+    false
 }
 
 /// The first `end` bytes of `line` as the editor shows them there, but for its tabs: with what
@@ -456,6 +482,70 @@ pub fn line_width(line: &str, tab: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The first bytes of a line, as they are drawn, in code and in prose.
+    fn drawn(line: &str) -> String {
+        let [code, prose] = [false, true].map(|is_prose| shown(line, line.len(), is_prose));
+        assert_eq!(code, prose, "{line:?}");
+        code
+    }
+
+    #[test]
+    fn a_letter_in_the_editor_has_at_most_four_marks() {
+        let four = "\u{301}\u{323}\u{302}\u{304}";
+        assert_eq!(
+            drawn(&format!("e{four} e{four}")),
+            format!("e{four} e{four}")
+        );
+        let more = format!("e{four}{four}x\u{301} = 1");
+        let marks = "\u{fffd}".repeat(4);
+        assert_eq!(drawn(&more), format!("e{four}{marks}x\u{301} = 1"));
+        // A word of Burmese has four.
+        let word = "\u{101b}\u{103d}\u{103e}\u{1036}\u{1037}";
+        assert_eq!(drawn(word), word);
+        // A line that begins with marks has them over what is before it.
+        assert_eq!(drawn(&format!("{four}\u{301}")), format!("{four}\u{fffd}"));
+        // What nobody sees begins no other letter, whether it has a mark itself or not.
+        let filled = format!("e{four}\u{3164}\u{301}");
+        assert_eq!(
+            shown(&filled, filled.len(), true),
+            format!("e{four}\u{3164}\u{fffd}")
+        );
+        assert_eq!(
+            drawn(&format!("e{four}\u{2060}\u{301}")),
+            format!("e{four}\u{fffd}\u{fffd}")
+        );
+    }
+
+    /// No mark looks back further than it has to, however many a line has.
+    #[test]
+    fn marks_are_counted_without_another_walk_through_the_line() {
+        let looked_at = |line: &str| {
+            let looked_at = std::cell::Cell::new(0);
+            for (at, _) in line.char_indices().filter(|(_, c)| signs::over(*c)) {
+                let before = line[..at].chars().rev();
+                has_the_most(before.inspect(|_| looked_at.set(looked_at.get() + 1)));
+            }
+            looked_at.get()
+        };
+        assert_eq!(looked_at(&"let \u{e9} = \u{4e2d}\u{6587}; ".repeat(100)), 0);
+        // One over each letter, and very many over one.
+        assert_eq!(looked_at(&"e\u{301}".repeat(1_000)), 1_000);
+        let line = format!("e{}", "\u{301}".repeat(1_000));
+        assert_eq!(looked_at(&line), 1 + 2 + 3 + 997 * 4);
+        // Past what nobody sees no mark looks far.
+        let line = format!("e{}\u{301}", "\u{2060}".repeat(1_000)).repeat(10);
+        assert_eq!(looked_at(&line), 10 * (FAR + 1));
+    }
+
+    /// A mark whose letter is too far away is one of its own.
+    #[test]
+    fn a_mark_far_from_its_letter_is_shown_as_one() {
+        for (count, own) in [(FAR - 1, '\u{301}'), (FAR, '\u{fffd}'), (1_000, '\u{fffd}')] {
+            let line = format!("e{}\u{301}", "\u{2060}".repeat(count));
+            assert_eq!(drawn(&line).chars().last(), Some(own), "{count}");
+        }
+    }
 
     #[test]
     fn word_motions_stop_at_word_boundaries() {

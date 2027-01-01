@@ -290,6 +290,14 @@ fn marks_over_a_letter_have_a_limit() {
         (word, word),
         (&format!("{word}\u{1037}"), &format!("{word}{mark}")),
     ]);
+    // A letter of which nothing is seen is a mark itself, so what comes after it stands over that.
+    for blank in ['\u{115f}', '\u{1160}', '\u{2800}', '\u{3164}', '\u{ffa0}'] {
+        let most = "\u{300}".repeat(4);
+        shows(&[(
+            &format!("a{most}{blank}{most}\u{300}b"),
+            &format!("a{most}{mark}{most}{mark}b"),
+        )]);
+    }
     // Nothing joins the mark that stands for one too many, also when what is shown is read again.
     let most = "\u{64b}".repeat(4);
     shows(&[(

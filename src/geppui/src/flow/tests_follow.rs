@@ -350,3 +350,101 @@ fn a_part_comes_into_view_by_its_key(cx: &mut TestAppContext) {
     assert_eq!(goes(9_999, ScrollTo::Top), None);
     assert_eq!(top_of(&mut view, 301), px(130.0));
 }
+
+/// The program has more after the last part, or not any more.
+fn goes_on(view: &mut ViewTest<Page>, name: Option<&'static str>) {
+    view.update(|page, _, cx| {
+        page.goes_on = name;
+        cx.notify();
+    });
+}
+
+#[gpui::test]
+fn where_the_program_has_more_the_control_asks_for_it(cx: &mut TestAppContext) {
+    let (mut view, _) = follows(cx, 500);
+    goes_on(&mut view, Some("To the latest"));
+    // It is at the end, and the control is there all the same.
+    assert!(!state(&view).is_following());
+    assert_eq!(top_of(&mut view, 499), px(140.0));
+    let control = to_end(&mut view).expect("it stands at the end too");
+    assert_eq!(control.name.as_deref(), Some("To the latest"));
+    // What comes below moves nothing and is not told, and a press only calls.
+    comes(&mut view, |parts| parts.edit(|keys| keys.push(600)));
+    assert_eq!(top_of(&mut view, 499), px(140.0));
+    assert_eq!(to_end(&mut view).and_then(|own| own.description), None);
+    view.click(TO_END);
+    assert_eq!(view.read(|page, _| page.pressed.take()), 1);
+    assert_eq!(top_of(&mut view, 499), px(140.0));
+    assert!(!state(&view).is_following());
+    // The key goes to the end of what is there, and follows nothing from there either.
+    view.update(|page, window, cx| window.focus(&page.focus.clone(), cx));
+    view.press("end");
+    assert_eq!(top_of(&mut view, 600), px(140.0));
+    comes(&mut view, |parts| parts.edit(|keys| keys.push(601)));
+    assert_eq!(top_of(&mut view, 600), px(140.0));
+    assert_eq!(view.read(|page, _| page.pressed.take()), 0);
+    // The press ended the wait for the name that the pointer over the control would show.
+    view.advance(std::time::Duration::from_millis(500));
+    view.assert_quiet();
+}
+
+/// The flow stays nowhere then, and a press is one as in any other.
+#[gpui::test]
+fn where_the_program_has_more_a_press_ends_on_what_it_began_on(cx: &mut TestAppContext) {
+    let (mut view, parts) = follows(cx, 500);
+    parts.acts.borrow_mut().insert(498);
+    goes_on(&mut view, Some("To the latest"));
+    let moved = press_while(&mut view, "last-498", |parts| {
+        parts.edit(|keys| keys.insert(498, 700));
+    });
+    assert_eq!(moved, px(0.0));
+    assert_eq!(parts.clicked.take(), ["last-498"]);
+    // It is held no longer than that: the first in view stays where it is.
+    let first = state(&view).visible_range().start;
+    let first = view.read(|page, _| page.parts.keys.borrow()[first]);
+    let top = top_of(&mut view, first);
+    comes(&mut view, |parts| {
+        parts.edit(|keys| keys.insert(498, 701));
+    });
+    assert_eq!(top_of(&mut view, first), top);
+}
+
+/// The control may go with what it calls, so the flow has the keyboard from then on.
+#[gpui::test]
+fn a_key_on_the_control_of_more_leaves_the_focus_in_the_flow(cx: &mut TestAppContext) {
+    let (mut view, _) = follows(cx, 500);
+    goes_on(&mut view, Some("To the latest"));
+    view.update(|_, window, cx| {
+        let own = crate::focus::handle(TO_END, window, cx);
+        window.focus(&own, cx);
+    });
+    view.press("enter");
+    assert_eq!(view.read(|page, _| page.pressed.take()), 1);
+    assert!(view.update(|page, window, _| page.focus.is_focused(window)));
+}
+
+#[gpui::test]
+fn once_the_program_has_no_more_the_end_is_the_end(cx: &mut TestAppContext) {
+    let (mut view, _) = follows(cx, 500);
+    goes_on(&mut view, Some("To the latest"));
+    goes_on(&mut view, None);
+    // Its end is in view, so it stays there again.
+    assert!(state(&view).is_following());
+    assert!(to_end(&mut view).is_none());
+    comes(&mut view, |parts| parts.edit(|keys| keys.push(600)));
+    assert_eq!(top_of(&mut view, 600), px(140.0));
+    // Higher up it is where it was, and the control scrolls.
+    wheel(&mut view, 500.0);
+    goes_on(&mut view, Some("To the latest"));
+    let first = state(&view).visible_range().start as u64;
+    let was = top_of(&mut view, first);
+    goes_on(&mut view, None);
+    assert_eq!(top_of(&mut view, first), was);
+    assert!(!state(&view).is_following());
+    let control = to_end(&mut view).expect("the end is out of view");
+    assert_eq!(control.name.as_deref(), Some("Go to the end"));
+    view.click(TO_END);
+    assert_eq!(top_of(&mut view, 600), px(140.0));
+    assert!(state(&view).is_following());
+    assert_eq!(view.read(|page, _| page.pressed.take()), 0);
+}

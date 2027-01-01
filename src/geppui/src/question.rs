@@ -77,7 +77,6 @@ mod between;
 mod frames;
 mod hush;
 mod keys;
-mod seen;
 mod subject;
 
 #[cfg(test)]

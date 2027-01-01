@@ -10,6 +10,7 @@ use gpui::{
     Styled, Window, div, prelude::FluentBuilder,
 };
 
+use crate::focus::ControlFocus;
 use crate::pressable::ClickHandler;
 use crate::{Accessible, AutomationId, fonts, icon, metrics, own_order, pressable, theme};
 
@@ -28,6 +29,7 @@ pub struct ActionLine {
     color: Option<Hsla>,
     is_open: bool,
     on_toggle: Option<Toggled>,
+    focus: Option<ControlFocus>,
     children: Vec<AnyElement>,
 }
 
@@ -45,6 +47,7 @@ pub fn action_line(
         color: None,
         is_open: false,
         on_toggle: None,
+        focus: None,
         children: Vec::new(),
     }
 }
@@ -65,6 +68,12 @@ impl ActionLine {
     /// not open: it is text.
     pub fn on_toggle(mut self, heard: impl Fn(&bool, &mut Window, &mut App) + 'static) -> Self {
         self.on_toggle = Some(Rc::new(heard));
+        self
+    }
+    /// Uses a focus handle of the program, which can put the focus on the line, say that Tab passes it over,
+    /// and tell that it has the focus also while it is not drawn. A line that is text has no focus.
+    pub fn focus(mut self, handle: impl Into<ControlFocus>) -> Self {
+        self.focus = Some(handle.into());
         self
     }
 }
@@ -121,6 +130,7 @@ impl RenderOnce for ActionLine {
                     .expanded(Some(is_open))
                     .hover_style(move |style| style.bg(t.control_hover))
                     .click_handler(Some(heard))
+                    .focus(self.focus)
                     .rounded(m.px(6.0))
                     .child(line)
                     .into_any_element()

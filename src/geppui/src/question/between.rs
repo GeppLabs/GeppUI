@@ -5,9 +5,9 @@ use gpui::{
 };
 
 use super::asked::Asked;
-use super::seen::Seen;
 use crate::keymap::controls::scroll_area as scroll_keys;
 use crate::scroll::{PAGE, ScrollKey, keyboard_offset};
+use crate::seen::Seen;
 
 #[derive(Default)]
 pub(super) struct Between {

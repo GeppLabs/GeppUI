@@ -24,6 +24,46 @@ fn a_mark_of_more_bytes_keeps_every_place() {
     assert_eq!(drawn.map(|at| from_display(&marks, at)), places);
 }
 
+/// A letter with twenty marks between two lines of code: what is drawn and told of it has four, and the text,
+/// a copy of it and a search have all.
+#[gpui::test]
+fn marks_over_a_letter_cover_no_other_line(cx: &mut TestAppContext) {
+    let marks = |count: usize| "\u{301}".repeat(count);
+    let code = "let allowed = is_signed;";
+    let line = format!("e{} = 1", marks(20));
+    let text = format!("{code}\n{line}\n{code}");
+    let mut view = ViewTest::open(cx, (400.0, 100.0), |_, cx| CodeEditor::new("code", cx));
+    view.activate();
+    view.click("code");
+    view.update(|editor, _, cx| editor.set_text(&text, cx));
+    view.press("ctrl-home down");
+    let shown = view.elements().into_iter().find(|e| e.id == "code");
+    let read = shown.and_then(|e| e.value);
+    let drawn = format!("e{}{} = 1", marks(4), "\u{fffd}".repeat(16));
+    assert_eq!(read.as_deref(), Some(drawn.as_str()));
+    view.press("ctrl-a ctrl-c");
+    let copied = view.cx().read_from_clipboard().and_then(|c| c.text());
+    assert_eq!(copied.as_deref(), Some(text.as_str()));
+    view.read(|editor, _| {
+        assert_eq!(&*editor.text(), text);
+        let found = crate::editor::search::find_all(&editor.text(), &line, true, false, 9);
+        assert_eq!(found.len(), 1);
+    });
+}
+
+/// Each place is found from the last mark before it, and is where the text up to there ends as it is drawn.
+#[test]
+fn among_many_marks_every_place_is_kept() {
+    let line = "\t\u{61c}ab\u{0}\t\t\u{5d0}\u{202e}c".repeat(20);
+    let (shown, marks) = display_text(&line, 0..line.len(), 4, false);
+    for (at, _) in line.char_indices() {
+        let place = to_display(&marks, at);
+        assert_eq!(place, display_text(&line, 0..at, 4, false).0.len(), "{at}");
+        assert_eq!(from_display(&marks, place), at);
+    }
+    assert_eq!(to_display(&marks, line.len()), shown.len());
+}
+
 #[gpui::test]
 fn what_is_not_seen_has_a_mark_of_its_own_place(cx: &mut TestAppContext) {
     let mut view = ViewTest::open(cx, (400.0, 100.0), |_, cx| CodeEditor::new("code", cx));
